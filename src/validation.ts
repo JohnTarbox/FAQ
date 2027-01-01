@@ -30,6 +30,17 @@ export async function validateBody<T extends z.ZodType>(
 }
 
 // ============================================================
+// Shared field schemas
+// ============================================================
+
+/**
+ * An absolute http(s) URL. zod's .url() alone accepts `javascript:` and other
+ * schemes, and these values are rendered as links or fetched (OPE-2034).
+ */
+const httpUrl = (message?: string) =>
+  z.string().url(message).regex(/^https?:\/\//i, 'URL must start with http:// or https://').max(2000);
+
+// ============================================================
 // FAQ Schemas
 // ============================================================
 
@@ -39,7 +50,7 @@ export const createFaqSchema = z.object({
   slug: z.string().max(200).optional(),
   categoryId: z.number().int().positive().optional(),
   searchKeywords: z.string().max(1000).optional(),
-  sourceUrl: z.string().url().max(2000).optional().or(z.literal('')),
+  sourceUrl: httpUrl().optional().or(z.literal('')),
   sourceTitle: z.string().max(500).optional(),
   tagIds: z.array(z.number().int().positive()).optional(),
 });
@@ -56,7 +67,7 @@ export const createFaqVersionSchema = z.object({
   question: z.string().min(1, 'question is required').max(500),
   answer: z.string().min(1, 'answer is required').max(50_000),
   searchKeywords: z.string().max(1000).optional(),
-  sourceUrl: z.string().url().max(2000).optional().or(z.literal('')),
+  sourceUrl: httpUrl().optional().or(z.literal('')),
   sourceTitle: z.string().max(500).optional(),
 });
 
@@ -148,12 +159,12 @@ export const updateSearchTermSchema = z.object({
 });
 
 export const createKnownSiteSchema = z.object({
-  url: z.string().url('Valid URL is required').max(2000),
+  url: httpUrl('Valid URL is required'),
   title: z.string().max(500).optional(),
 });
 
 export const updateKnownSiteSchema = z.object({
-  url: z.string().url().max(2000).optional(),
+  url: httpUrl().optional(),
   title: z.string().max(500).optional(),
   isActive: z.boolean().optional(),
 });

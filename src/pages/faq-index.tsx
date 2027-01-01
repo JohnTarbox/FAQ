@@ -1,6 +1,7 @@
 import type { FC } from 'hono/jsx';
 import { raw } from 'hono/html';
 import { Layout } from '../components/Layout';
+import { stripTags } from '../utils/sanitize';
 
 interface FaqIndexProps {
   faqs: Array<{
@@ -18,10 +19,6 @@ interface FaqIndexProps {
   totalPages: number;
 }
 
-function stripHtml(html: string): string {
-  return html.replace(/<[^>]*>/g, '');
-}
-
 function formatDate(dateStr?: string): string {
   if (!dateStr) return '';
   const d = new Date(dateStr.replace(' ', 'T') + 'Z');
@@ -35,7 +32,7 @@ export const FaqIndexPage: FC<FaqIndexProps> = ({ faqs, categories, currentCateg
     mainEntity: faqs.map(f => ({
       '@type': 'Question',
       name: f.question,
-      acceptedAnswer: { '@type': 'Answer', text: stripHtml(f.answer).substring(0, 300) },
+      acceptedAnswer: { '@type': 'Answer', text: stripTags(f.answer).substring(0, 300) },
     })),
   };
 
@@ -64,7 +61,7 @@ export const FaqIndexPage: FC<FaqIndexProps> = ({ faqs, categories, currentCateg
         {faqs.map(faq => (
           <div class={`faq-card ${faq.isFeatured ? 'featured' : ''}`}>
             <div class="question"><a href={`/faq/${faq.slug}`}>{faq.question}</a></div>
-            <div class="preview">{stripHtml(faq.answer).substring(0, 120)}…</div>
+            <div class="preview">{stripTags(faq.answer).substring(0, 120)}…</div>
             <div class="meta">
               {faq.isFeatured && <span class="pill-sm" style="background:var(--color-gold-pale);color:var(--color-gold)">Featured</span>}
               {faq.categoryName && <span class="pill-sm pill-category">{faq.categoryName}</span>}

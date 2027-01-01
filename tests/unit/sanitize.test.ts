@@ -24,7 +24,7 @@ describe('sanitizeHtml', () => {
 
   it('strips javascript: URLs in href', () => {
     const input = '<a href="javascript:alert(1)">Click</a>';
-    expect(sanitizeHtml(input)).toContain('href="#"');
+    expect(sanitizeHtml(input)).toBe('<a>Click</a>');
   });
 
   it('preserves safe links', () => {
