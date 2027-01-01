@@ -10,13 +10,14 @@
     "dev": "wrangler dev",
     "build": "wrangler deploy --dry-run",
     "deploy": "wrangler deploy",
-    "test": "vitest run",
+    "test": "vitest run && npm run admin:test",
     "test:watch": "vitest",
     "db:generate": "drizzle-kit generate",
     "db:migrate:local": "wrangler d1 execute faq-glossary-db --local --file=migrations/0001_initial.sql",
     "db:migrate:remote": "wrangler d1 execute faq-glossary-db --file=migrations/0001_initial.sql",
     "admin:dev": "cd admin && npm run dev",
-    "admin:build": "cd admin && npm run build"
+    "admin:build": "cd admin && npm run build",
+    "admin:test": "cd admin && npm test"
   },
   "dependencies": {
     "@floating-ui/dom": "^1.6.0",
