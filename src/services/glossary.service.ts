@@ -1,6 +1,7 @@
 import { eq, and, desc, sql, like, count } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
 import * as schema from '../db/schema';
+import { toPublicTerm } from '../utils/public-fields';
 
 export class GlossaryService {
   private db;
@@ -51,12 +52,12 @@ export class GlossaryService {
       ? await this.db.select().from(schema.glossaryCategories).where(eq(schema.glossaryCategories.id, term.categoryId)).get()
       : null;
 
-    return {
+    return toPublicTerm({
       ...term,
       alternateNames: term.alternateNames ? JSON.parse(term.alternateNames) : [],
       relatedTerms: related,
       category,
-    };
+    });
   }
 
   async getById(id: number) {
@@ -91,7 +92,7 @@ export class GlossaryService {
       .orderBy(schema.glossaryTerms.term)
       .all();
 
-    return terms.map(t => ({
+    return terms.map(t => toPublicTerm({
       ...t,
       alternateNames: t.alternateNames ? JSON.parse(t.alternateNames) : [],
     }));

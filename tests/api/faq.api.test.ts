@@ -54,6 +54,27 @@ describe('FAQ Public API', () => {
     expect(body.answer).toContain('Test answer');
   });
 
+  it('GET /api/faq and /api/faq/:slug return only public fields, fresh and cached', async () => {
+    const key = 'faq-glossary:faq:detail:test-faq';
+    await env.CACHE.delete(key);
+    const fresh = await (await SELF.fetch('http://localhost/api/faq/test-faq')).text();
+    await env.CACHE.put(key, JSON.stringify({
+      ...JSON.parse(fresh),
+      createdBy: 'admin@test.com',
+      version: { ...JSON.parse(fresh).version, authorEmail: 'admin@test.com', reviewerEmail: 'rev@test.com' },
+    }));
+    const cached = await (await SELF.fetch('http://localhost/api/faq/test-faq')).text();
+    await env.CACHE.delete(key);
+    const list = await (await SELF.fetch('http://localhost/api/faq')).text();
+
+    for (const body of [fresh, cached, list]) {
+      expect(body).toContain('Test Question?');
+      expect(body).not.toContain('@');
+      expect(body).not.toMatch(/createdBy|authorEmail|reviewerEmail/);
+    }
+    expect(JSON.parse(fresh).version).toHaveProperty('sourceUrl');
+  });
+
   it('GET /api/faq/:slug returns 404 for missing FAQ', async () => {
     const res = await SELF.fetch('http://localhost/api/faq/nonexistent');
     expect(res.status).toBe(404);
