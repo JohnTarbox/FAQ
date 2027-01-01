@@ -92,7 +92,7 @@ start the Okta flow), so anonymous access needs the explicit `?anon=1`.
 
 **Public reads (everyone):** `faq_list`, `faq_get` (by slug), `faq_search`,
 `faq_categories_list`, `faq_tags_list`, `glossary_list`, `glossary_get` (by
-slug), `glossary_search`, `glossary_categories_list`, `images_list`, `whoami`.
+slug), `glossary_search`, `glossary_categories_list`, `whoami`.
 
 **Internal reads (authenticated):** `faq_versions`, `faq_audit_log`,
 `suggestions_list`, `suggestions_get`, `suggestions_stats`, plus id-based
@@ -105,7 +105,11 @@ slug), `glossary_search`, `glossary_categories_list`, `images_list`, `whoami`.
   `glossary_delete`, `glossary_category_create`
 - Suggestions: `suggestion_accept`, `suggestion_dismiss`,
   `suggestions_bulk_dismiss`
-- Images: `image_upload` (base64), `image_delete`
+- Images (reviewers and admins): `images_list`, `image_upload` (base64),
+  `image_delete`
+
+Authors can use the draft tools only. Changing the metadata or tags of a live FAQ
+needs a reviewer.
 
 `glossary_update` has no `status` field and there are no approve/publish tools —
 by design, Claude can only produce drafts.

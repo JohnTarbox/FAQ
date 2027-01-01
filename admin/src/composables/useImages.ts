@@ -1,4 +1,4 @@
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { useApi } from './useApi';
 
 export interface ImageItem {
@@ -13,6 +13,8 @@ export function useImages() {
   const images = ref<ImageItem[]>([]);
   const nextCursor = ref<string | undefined>();
   const uploading = ref(false);
+  // Images are for reviewers and admins; the API answers an author with 403.
+  const needsReviewer = computed(() => api.errorStatus.value === 403);
 
   async function load(folder = 'images/') {
     const params = new URLSearchParams({ folder });
@@ -59,5 +61,5 @@ export function useImages() {
     images.value = images.value.filter(img => img.key !== key);
   }
 
-  return { images, nextCursor, uploading, load, loadMore, upload, remove };
+  return { images, nextCursor, uploading, error: api.error, needsReviewer, load, loadMore, upload, remove };
 }

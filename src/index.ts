@@ -17,6 +17,7 @@ import { authMiddleware } from './middleware/auth';
 import { authRoutes } from './api/auth.routes';
 import { pageRoutes } from './pages/routes';
 import { DiscoveryService } from './services/discovery.service';
+import { UPLOAD_IMAGE_TYPES } from './utils/image-type';
 
 export type AppEnv = { Bindings: Env; Variables: { userEmail: string; userRole: string } };
 
@@ -60,6 +61,15 @@ app.get('/images/*', async (c) => {
   object.writeHttpMetadata(headers);
   headers.set('Cache-Control', 'public, max-age=31536000, immutable');
   headers.set('ETag', object.httpEtag);
+  // Never let a stored object run as a page on this origin (OPE-2035).
+  // Raster types render in <img> as before; anything else (e.g. an SVG
+  // uploaded before SVG was refused) is downloaded, sandboxed, never sniffed.
+  headers.set('X-Content-Type-Options', 'nosniff');
+  headers.set('Content-Security-Policy', "default-src 'none'; sandbox");
+  if (!Object.hasOwn(UPLOAD_IMAGE_TYPES, headers.get('Content-Type') ?? '')) {
+    headers.set('Content-Type', 'application/octet-stream');
+    headers.set('Content-Disposition', 'attachment');
+  }
 
   return new Response(object.body, { headers });
 });

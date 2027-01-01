@@ -25,11 +25,11 @@ const OPEN_READ_TOOLS = [
   "glossary_get",
   "glossary_search",
   "glossary_categories_list",
-  "images_list",
   "whoami",
 ];
 // Internal CMS reads — require a credential (drafts, history, audit, pipeline).
 const INTERNAL_READ_TOOLS = [
+  "images_list",
   "faq_versions",
   "faq_audit_log",
   "suggestions_list",

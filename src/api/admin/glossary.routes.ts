@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import type { AppEnv } from '../../index';
 import { GlossaryService } from '../../services/glossary.service';
 import { CacheService } from '../../services/cache.service';
-import { requireRole } from '../../middleware/auth';
+import { requireRole, hasMinRole, type UserRole } from '../../middleware/auth';
 import { validateBody, createGlossarySchema, updateGlossarySchema, createGlossaryCategorySchema } from '../../validation';
 
 export const adminGlossaryRoutes = new Hono<AppEnv>();
@@ -72,6 +72,14 @@ adminGlossaryRoutes.put('/:id', async (c) => {
   const svc = new GlossaryService(c.env.DB);
   const existing = await svc.getById(id);
   if (!existing) return c.json({ error: 'Term not found' }, 404);
+
+  // Authors edit drafts only. Publishing/unpublishing, or any edit to a term
+  // that is already live, needs a reviewer (OPE-2035).
+  const changesStatus = body.status !== undefined && body.status !== existing.status;
+  if ((changesStatus || existing.status === 'published') &&
+      !hasMinRole(c.get('userRole') as UserRole, 'reviewer')) {
+    return c.json({ error: 'Insufficient permissions' }, 403);
+  }
 
   await svc.update(id, {
     term: body.term,

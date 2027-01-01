@@ -2,7 +2,7 @@
 import { ref, onMounted } from 'vue';
 import { useImages, type ImageItem } from '../composables/useImages';
 
-const { images, nextCursor, uploading, load, loadMore, upload, remove } = useImages();
+const { images, nextCursor, uploading, error, needsReviewer, load, loadMore, upload, remove } = useImages();
 const dragOver = ref(false);
 
 onMounted(() => load());
@@ -53,7 +53,13 @@ function copyUrl(key: string) {
       <h1>Images</h1>
     </div>
 
+    <div v-if="needsReviewer" class="error-msg">
+      Seeing or uploading images needs a reviewer. Ask a reviewer or an admin.
+    </div>
+    <div v-else-if="error" class="error-msg">{{ error }}</div>
+
     <div
+      v-if="!needsReviewer"
       class="upload-zone"
       :class="{ dragover: dragOver }"
       @dragover.prevent="dragOver = true"
@@ -83,7 +89,7 @@ function copyUrl(key: string) {
       </div>
     </div>
 
-    <div v-if="!images.length && !uploading" class="empty-msg">No images uploaded yet.</div>
+    <div v-if="!images.length && !uploading && !error" class="empty-msg">No images uploaded yet.</div>
 
     <div v-if="nextCursor" class="load-more">
       <button class="btn btn-secondary" @click="loadMore()">Load More</button>
@@ -123,6 +129,7 @@ function copyUrl(key: string) {
 .btn-icon:hover { border-color: var(--color-border-dark); color: var(--color-ink-light); }
 .btn-icon.danger { color: var(--color-status-rejected); }
 .btn-icon.danger:hover { background: var(--color-rust-pale); }
+.error-msg { background: var(--color-rust-pale); color: var(--color-rust); padding: 10px 16px; border-radius: var(--radius-sm); margin-bottom: 16px; font-size: 14px; }
 .empty-msg { text-align: center; color: var(--color-ink-muted); padding: 40px; font-size: 14px; }
 .load-more { text-align: center; margin-top: 20px; }
 .btn { display: inline-flex; padding: 8px 16px; font-size: 13px; font-weight: 500; border-radius: var(--radius-sm); border: none; cursor: pointer; font-family: var(--font-ui); }

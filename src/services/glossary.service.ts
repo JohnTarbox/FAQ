@@ -37,6 +37,8 @@ export class GlossaryService {
 
     if (!term) return null;
 
+    // Public read: a related term that is still a draft must not show (OPE-2035).
+    // The admin editor uses getById(), which returns every related term.
     const related = await this.db.select({
       id: schema.glossaryTerms.id,
       term: schema.glossaryTerms.term,
@@ -45,7 +47,7 @@ export class GlossaryService {
     })
     .from(schema.termRelationships)
     .innerJoin(schema.glossaryTerms, eq(schema.termRelationships.relatedTermId, schema.glossaryTerms.id))
-    .where(eq(schema.termRelationships.termId, term.id))
+    .where(and(eq(schema.termRelationships.termId, term.id), eq(schema.glossaryTerms.status, 'published')))
     .all();
 
     const category = term.categoryId

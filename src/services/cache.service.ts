@@ -62,12 +62,14 @@ export class CacheService {
     await this.set(['glossary', 'all'], data);
   }
 
+  // "detail-v2": entries never expire, and the ones stored under "detail" before
+  // OPE-2035 can list draft related terms. invalidateGlossary() clears both.
   async getGlossaryBySlug(slug: string): Promise<unknown | null> {
-    return this.get(['glossary', 'detail', slug]);
+    return this.get(['glossary', 'detail-v2', slug]);
   }
 
   async setGlossaryBySlug(slug: string, data: unknown): Promise<void> {
-    await this.set(['glossary', 'detail', slug], data);
+    await this.set(['glossary', 'detail-v2', slug], data);
   }
 
   async getTermsIndex(): Promise<unknown | null> {

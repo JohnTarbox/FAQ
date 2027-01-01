@@ -4,6 +4,10 @@ import * as schema from '../db/schema';
 import type { FaqEntryStatus } from '../db/schema';
 import { toPublicFaq } from '../utils/public-fields';
 
+/** Shown when an author tries to change a live FAQ's metadata (REST and MCP). */
+export const LIVE_METADATA_ERROR =
+  'This FAQ is live, so changing its slug, category, featured flag, sort order or tags needs a reviewer.';
+
 export class FaqService {
   private db;
 
@@ -294,6 +298,38 @@ export class FaqService {
       .set({ ...data, updatedAt: new Date().toISOString() })
       .where(eq(schema.faqEntries.id, entryId))
       .run();
+  }
+
+  /**
+   * Names of the metadata fields in `data` whose new value differs from what a
+   * live FAQ shows now. Empty when nothing changes or the FAQ is not live; null
+   * when it does not exist. Callers let only reviewers make these changes
+   * (OPE-2035); authors still resend unchanged values with every draft save.
+   */
+  async liveMetadataChanges(entryId: number, data: {
+    categoryId?: number;
+    isFeatured?: boolean;
+    sortOrder?: number;
+    slug?: string;
+    tagIds?: number[];
+  }): Promise<string[] | null> {
+    const entry = await this.getById(entryId);
+    if (!entry) return null;
+    if (!entry.liveVersionId) return [];
+
+    const changed: string[] = (['slug', 'categoryId', 'isFeatured', 'sortOrder'] as const)
+      .filter((field) => data[field] !== undefined && data[field] !== entry[field]);
+
+    if (data.tagIds) {
+      const rows = await this.db.select({ tagId: schema.faqEntryTags.tagId })
+        .from(schema.faqEntryTags)
+        .where(eq(schema.faqEntryTags.entryId, entryId))
+        .all();
+      const current = new Set(rows.map((r) => r.tagId));
+      const wanted = new Set(data.tagIds);
+      if (current.size !== wanted.size || [...wanted].some((id) => !current.has(id))) changed.push('tags');
+    }
+    return changed;
   }
 
   async setTags(entryId: number, tagIds: number[]) {

@@ -7,7 +7,7 @@ const emit = defineEmits<{
   close: [];
 }>();
 
-const { images, nextCursor, uploading, load, loadMore, upload } = useImages();
+const { images, nextCursor, uploading, error, needsReviewer, load, loadMore, upload } = useImages();
 const selected = ref<string | null>(null);
 const dragOver = ref(false);
 
@@ -60,37 +60,43 @@ function formatSize(bytes: number): string {
       </div>
 
       <div class="modal-body">
-        <div
-          class="upload-zone"
-          :class="{ dragover: dragOver }"
-          @dragover.prevent="dragOver = true"
-          @dragleave="dragOver = false"
-          @drop.prevent="handleDrop"
-        >
-          <label class="upload-label">
-            <input type="file" accept="image/*" @change="handleUpload" class="file-input">
-            <span v-if="uploading">Uploading...</span>
-            <span v-else>Drop an image here or click to upload</span>
-          </label>
+        <div v-if="needsReviewer" class="error-msg">
+          Choosing or uploading images needs a reviewer. Ask a reviewer or an admin to add this image.
         </div>
-
-        <div class="browse-section">
-          <h3>Existing Images</h3>
-          <div class="image-grid">
-            <div
-              v-for="img in images"
-              :key="img.key"
-              class="image-thumb"
-              :class="{ selected: selected === `/${img.key}` }"
-              @click="selectImage(img)"
-            >
-              <img :src="`/${img.key}`" :alt="img.key" loading="lazy">
-              <div class="image-meta">{{ formatSize(img.size) }}</div>
-            </div>
+        <template v-else>
+          <div v-if="error" class="error-msg">{{ error }}</div>
+          <div
+            class="upload-zone"
+            :class="{ dragover: dragOver }"
+            @dragover.prevent="dragOver = true"
+            @dragleave="dragOver = false"
+            @drop.prevent="handleDrop"
+          >
+            <label class="upload-label">
+              <input type="file" accept="image/*" @change="handleUpload" class="file-input">
+              <span v-if="uploading">Uploading...</span>
+              <span v-else>Drop an image here or click to upload</span>
+            </label>
           </div>
-          <button v-if="nextCursor" class="btn btn-secondary" @click="loadMore()">Load More</button>
-          <div v-if="!images.length" class="empty-msg">No images uploaded yet.</div>
-        </div>
+
+          <div class="browse-section">
+            <h3>Existing Images</h3>
+            <div class="image-grid">
+              <div
+                v-for="img in images"
+                :key="img.key"
+                class="image-thumb"
+                :class="{ selected: selected === `/${img.key}` }"
+                @click="selectImage(img)"
+              >
+                <img :src="`/${img.key}`" :alt="img.key" loading="lazy">
+                <div class="image-meta">{{ formatSize(img.size) }}</div>
+              </div>
+            </div>
+            <button v-if="nextCursor" class="btn btn-secondary" @click="loadMore()">Load More</button>
+            <div v-if="!images.length && !error" class="empty-msg">No images uploaded yet.</div>
+          </div>
+        </template>
       </div>
 
       <div class="modal-footer">
@@ -156,6 +162,7 @@ function formatSize(bytes: number): string {
 .image-thumb.selected { border-color: var(--color-rust); box-shadow: 0 0 0 2px rgba(192,75,46,0.2); }
 .image-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .image-meta { padding: 4px 6px; font-size: 10px; color: var(--color-ink-muted); background: rgba(0,0,0,0.03); }
+.error-msg { background: var(--color-rust-pale); color: var(--color-rust); padding: 10px 16px; border-radius: var(--radius-sm); margin-bottom: 16px; font-size: 14px; }
 .empty-msg { text-align: center; color: var(--color-ink-muted); font-size: 13px; padding: 20px; }
 .modal-footer {
   display: flex;

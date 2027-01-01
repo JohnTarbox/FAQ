@@ -1,9 +1,9 @@
 import { Hono } from 'hono';
 import type { AppEnv } from '../../index';
-import { FaqService } from '../../services/faq.service';
+import { FaqService, LIVE_METADATA_ERROR } from '../../services/faq.service';
 import { CacheService } from '../../services/cache.service';
 import { NotificationService } from '../../services/notification.service';
-import { requireRole } from '../../middleware/auth';
+import { requireRole, hasMinRole, type UserRole } from '../../middleware/auth';
 import { validateBody, createFaqSchema, updateFaqEntrySchema, createFaqVersionSchema, rejectFaqSchema } from '../../validation';
 
 export const adminFaqRoutes = new Hono<AppEnv>();
@@ -76,6 +76,11 @@ adminFaqRoutes.put('/:id', async (c) => {
 
   const entry = await svc.getById(id);
   if (!entry) return c.json({ error: 'FAQ not found' }, 404);
+
+  if (!hasMinRole(c.get('userRole') as UserRole, 'reviewer')) {
+    const changes = await svc.liveMetadataChanges(id, body);
+    if (changes?.length) return c.json({ error: LIVE_METADATA_ERROR }, 403);
+  }
 
   await svc.updateEntry(id, {
     categoryId: body.categoryId,
