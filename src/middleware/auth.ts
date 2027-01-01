@@ -1,6 +1,7 @@
 import { createMiddleware } from 'hono/factory';
 import type { AppEnv } from '../index';
 import { getSession } from '../services/session.service';
+import { readSessionId } from '../utils/session-cookie';
 
 export type UserRole = 'admin' | 'reviewer' | 'author';
 
@@ -20,12 +21,6 @@ export function hasMinRole(userRole: UserRole, requiredRole: UserRole): boolean 
   return ROLE_HIERARCHY[userRole] >= ROLE_HIERARCHY[requiredRole];
 }
 
-function getSessionIdFromCookie(cookieHeader: string | undefined): string | null {
-  if (!cookieHeader) return null;
-  const match = cookieHeader.match(/(?:^|;\s*)session_id=([^;]+)/);
-  return match ? match[1] : null;
-}
-
 export const authMiddleware = createMiddleware<AppEnv>(async (c, next) => {
   // In development, allow mock auth headers
   if (c.env.ENVIRONMENT === 'development') {
@@ -39,7 +34,7 @@ export const authMiddleware = createMiddleware<AppEnv>(async (c, next) => {
   }
 
   // Read session from cookie
-  const sessionId = getSessionIdFromCookie(c.req.header('Cookie'));
+  const sessionId = readSessionId(c.req.header('Cookie'), c.env.ENVIRONMENT);
   if (!sessionId) {
     return c.json({ error: 'Authentication required' }, 401);
   }

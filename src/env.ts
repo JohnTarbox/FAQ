@@ -13,4 +13,9 @@ export interface Env {
   YOUTUBE_API_KEY?: string;
   GOOGLE_SEARCH_API_KEY?: string;
   GOOGLE_SEARCH_CX_ID?: string;
+  /** "enforce" turns the page CSP on; anything else sends it Report-Only. */
+  CSP_MODE?: string;
+  /** Workers Rate Limiting bindings (absent in local dev/tests → no limit). */
+  AUTH_RATE_LIMITER?: RateLimit;
+  SEARCH_RATE_LIMITER?: RateLimit;
 }
