@@ -392,6 +392,68 @@ describe("GET /callback", () => {
   });
 });
 
+// --- refresh token lifetime -------------------------------------------------
+describe("refresh token lifetime", () => {
+  const DAY = 86_400_000;
+  const VERIFIER = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"; // RFC 7636 pair of the challenge above
+  afterEach(() => vi.useRealTimers());
+
+  /** Sign-in finished by a stub handler (no Okta), with the Worker's real provider options. */
+  const signedIn = new OAuthProvider({
+    apiHandlers: { "/mcp": { fetch: async () => new Response("api") } } as any,
+    defaultHandler: {
+      async fetch(request: Request, env: any) {
+        const req = await env.OAUTH_PROVIDER.parseAuthRequest(request);
+        const { redirectTo } = await env.OAUTH_PROVIDER.completeAuthorization({
+          request: req,
+          userId: "u",
+          scope: [],
+          props: { role: "admin" },
+          metadata: {},
+        });
+        return Response.redirect(redirectTo, 302);
+      },
+    } as any,
+    ...OAUTH_PROVIDER_OPTIONS,
+  });
+  const send = (path: string, init?: RequestInit) =>
+    signedIn.fetch(new Request(`${ORIGIN}${path}`, init), { OAUTH_KV: kv } as any, ctx) as Promise<Response>;
+  const token = (fields: Record<string, string>) =>
+    send("/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams(fields).toString(),
+    });
+
+  it("a connection can refresh for 30 days after sign-in, then must sign in again", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const start = Date.now();
+    const clientId = await register();
+    const back = await send(authorizePath(clientId));
+    const code = new URL(back.headers.get("Location")!).searchParams.get("code")!;
+    const first = await token({
+      grant_type: "authorization_code",
+      code,
+      client_id: clientId,
+      redirect_uri: ATTACKER_REDIRECT,
+      code_verifier: VERIFIER,
+    });
+    expect(first.status).toBe(200);
+    const t1 = (await first.json()) as { refresh_token: string };
+
+    vi.setSystemTime(start + 29 * DAY);
+    const second = await token({ grant_type: "refresh_token", refresh_token: t1.refresh_token, client_id: clientId });
+    expect(second.status).toBe(200);
+    const t2 = (await second.json()) as { refresh_token: string };
+
+    // Refreshing does not extend the 30 days.
+    vi.setSystemTime(start + 30 * DAY + 1000);
+    const third = await token({ grant_type: "refresh_token", refresh_token: t2.refresh_token, client_id: clientId });
+    expect(third.status).toBe(400);
+    expect(((await third.json()) as { error: string }).error).toBe("invalid_grant");
+  });
+});
+
 describe("helpers", () => {
   it("escapeHtml neutralises markup and quotes", () => {
     expect(escapeHtml(`<script>"x"&'y'</script>`)).toBe(

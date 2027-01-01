@@ -13,4 +13,8 @@ export const OAUTH_PROVIDER_OPTIONS = {
   // (and a missing method, which it treats as plain) in parseAuthRequest, and
   // advertises only "S256" in code_challenge_methods_supported (OPE-2036).
   allowPlainPKCE: false,
+  // A connection ends 30 days after sign-in and the user signs in again. The
+  // user's role is stored in the grant, so without this an old role would last
+  // for ever. Counted from sign-in: refreshing does not extend it (OPE-2036).
+  refreshTokenTTL: 60 * 60 * 24 * 30,
 } as const;
