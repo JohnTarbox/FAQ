@@ -65,6 +65,7 @@ const REVIEWER_TOOLS = [
   "suggestion_accept",
   "suggestion_dismiss",
   "suggestions_bulk_dismiss",
+  "images_list",
   "image_upload",
   "image_delete",
 ];
@@ -85,7 +86,7 @@ describe("MCP role table (OPE-2035)", () => {
 
   it("author keeps the draft tools and the signed-in reads", () => {
     const names = Object.keys(tools(okta("author")));
-    for (const t of [...AUTHOR_WRITES, "images_list", "suggestions_list"]) expect(names).toContain(t);
+    for (const t of [...AUTHOR_WRITES, "suggestions_list"]) expect(names).toContain(t);
   });
 
   it("reviewer gets the reviewer tools; admin and the static-token bot get everything", () => {

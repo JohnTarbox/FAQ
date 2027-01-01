@@ -2,8 +2,8 @@
  * Image tools (R2). MCP has no binary transport, so uploads take base64 and we
  * decode to bytes with atob (no Node Buffer). The stored type comes from the
  * bytes (same sniffing as the admin upload route; SVG refused), and size is
- * capped at 10MB. Listing needs a sign-in; upload and delete need a reviewer,
- * matching the REST routes (OPE-2035).
+ * capped at 10MB. Every image tool, listing included, needs a reviewer, matching
+ * the REST routes (OPE-2035).
  */
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -18,8 +18,8 @@ const MAX_BYTES = 10 * 1024 * 1024; // 10MB, matching admin/images.routes.ts
 export function registerImageTools(server: McpServer, env: Env, actor: Actor): void {
   const svc = () => new ImageService(env.IMAGES);
 
-  // Image keys (incl. ones attached to drafts) are internal: no anonymous listing.
-  if (!actor.isAuthenticated) return;
+  // Image keys (incl. ones attached to drafts) are internal: reviewers and up only.
+  if (!actorHasRole(actor, "reviewer")) return;
 
   // ---- Read ----
   server.tool(
@@ -33,8 +33,7 @@ export function registerImageTools(server: McpServer, env: Env, actor: Actor): v
     async (args) => jsonContent(await svc().list(args.prefix, args.limit, args.cursor))
   );
 
-  // ---- Writes: reviewer+ only ----
-  if (!actorHasRole(actor, "reviewer")) return;
+  // ---- Writes ----
   server.tool(
     "image_upload",
     "Upload an image to R2 from base64 data. Returns the public path (served by the main app at /images/...).",
