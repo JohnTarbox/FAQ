@@ -38,6 +38,28 @@ describe('Glossary Public API', () => {
     expect(body.shortDefinition).toContain('youth development');
   });
 
+  it('GET /api/glossary and /api/glossary/:slug return only public fields, fresh and cached', async () => {
+    const targets = [
+      ['http://localhost/api/glossary', 'faq-glossary:glossary:all'],
+      ['http://localhost/api/glossary/4-h', 'faq-glossary:glossary:detail:4-h'],
+    ];
+    for (const [url, key] of targets) {
+      await env.CACHE.delete(key);
+      const fresh = await (await SELF.fetch(url)).text();
+      const parsed = JSON.parse(fresh);
+      const withEmail = (t: object) => ({ ...t, createdBy: 'admin@test.com' });
+      await env.CACHE.put(key, JSON.stringify(Array.isArray(parsed) ? parsed.map(withEmail) : withEmail(parsed)));
+      const cached = await (await SELF.fetch(url)).text();
+      await env.CACHE.delete(key);
+
+      for (const body of [fresh, cached]) {
+        expect(body).toContain('4-H');
+        expect(body).not.toContain('@');
+        expect(body).not.toContain('createdBy');
+      }
+    }
+  });
+
   it('GET /api/glossary/:slug returns 404 for draft term', async () => {
     const res = await SELF.fetch('http://localhost/api/glossary/draft-term');
     expect(res.status).toBe(404);

@@ -2,6 +2,7 @@ import { eq, and, desc, sql, like, count } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
 import * as schema from '../db/schema';
 import type { FaqEntryStatus } from '../db/schema';
+import { toPublicFaq } from '../utils/public-fields';
 
 export class FaqService {
   private db;
@@ -75,7 +76,7 @@ export class FaqService {
       .where(eq(schema.faqEntryTags.entryId, entry.id))
       .all();
 
-    return { ...entry, question: version.question, answer: version.answer, version, category, tags };
+    return toPublicFaq({ ...entry, question: version.question, answer: version.answer, version, category, tags });
   }
 
   async listPublished(opts: { categorySlug?: string; tagSlug?: string; page?: number; limit?: number }) {

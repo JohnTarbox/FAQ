@@ -3,6 +3,7 @@ import type { AppEnv } from '../index';
 import { GlossaryService } from '../services/glossary.service';
 import { SearchService } from '../services/search.service';
 import { CacheService } from '../services/cache.service';
+import { toPublicTerm } from '../utils/public-fields';
 
 export const glossaryRoutes = new Hono<AppEnv>();
 
@@ -10,8 +11,9 @@ export const glossaryRoutes = new Hono<AppEnv>();
 glossaryRoutes.get('/', async (c) => {
   const cache = new CacheService(c.env.CACHE);
 
-  const cached = await cache.getGlossaryAll();
-  if (cached) return c.json(cached);
+  // Cached entries have no expiry, so older ones may predate the public shape.
+  const cached = await cache.getGlossaryAll() as object[] | null;
+  if (cached) return c.json(cached.map(toPublicTerm));
 
   const svc = new GlossaryService(c.env.DB);
   const terms = await svc.listPublished();
@@ -66,7 +68,7 @@ glossaryRoutes.get('/:slug', async (c) => {
   const cache = new CacheService(c.env.CACHE);
 
   const cached = await cache.getGlossaryBySlug(slug);
-  if (cached) return c.json(cached);
+  if (cached) return c.json(toPublicTerm(cached));
 
   const svc = new GlossaryService(c.env.DB);
   const term = await svc.getBySlug(slug);

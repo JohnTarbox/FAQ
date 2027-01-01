@@ -3,6 +3,7 @@ import type { AppEnv } from '../index';
 import { FaqService } from '../services/faq.service';
 import { SearchService } from '../services/search.service';
 import { CacheService } from '../services/cache.service';
+import { toPublicFaq } from '../utils/public-fields';
 
 export const faqRoutes = new Hono<AppEnv>();
 
@@ -50,8 +51,9 @@ faqRoutes.get('/:slug', async (c) => {
   const slug = c.req.param('slug');
   const cache = new CacheService(c.env.CACHE);
 
-  const cached = await cache.getFaqBySlug(slug);
-  if (cached) return c.json(cached);
+  // Cached entries have no expiry, so older ones may predate the public shape.
+  const cached = await cache.getFaqBySlug(slug) as { version: object } | null;
+  if (cached) return c.json(toPublicFaq(cached));
 
   const svc = new FaqService(c.env.DB);
   const faq = await svc.getBySlug(slug);
