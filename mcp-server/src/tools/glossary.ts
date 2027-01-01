@@ -6,6 +6,8 @@
  *     agent structurally cannot publish a term (publishing stays in the admin
  *     UI). `updateGlossarySchema.omit({ status: true })` makes that guarantee
  *     visible in tools/list.
+ *   - Editing a term that is already published needs a reviewer, the same as
+ *     the REST PUT route (OPE-2035); authors edit drafts only.
  */
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -19,7 +21,7 @@ import {
 } from "../../../src/validation";
 import { jsonContent, errorContent, slugify } from "./common";
 import type { Env } from "../env";
-import type { Actor } from "../auth";
+import { actorHasRole, type Actor } from "../auth";
 
 // Drafts-only: strip the publish lever before exposing the update shape.
 const glossaryUpdateShape = updateGlossarySchema.omit({ status: true }).shape;
@@ -80,6 +82,17 @@ export function registerGlossaryTools(server: McpServer, env: Env, actor: Actor)
 
   if (!actor.canWrite) return;
 
+  /** Authors may only change draft terms; a live term needs a reviewer. */
+  async function editBlocked(id: number): Promise<string | null> {
+    if (actorHasRole(actor, "reviewer")) return null;
+    const existing = await svc().getById(id);
+    if (!existing) return `Term ${id} not found.`;
+    if (existing.status === "published") {
+      return "Insufficient permissions: editing a published term requires the reviewer role.";
+    }
+    return null;
+  }
+
   // ---- Writes (drafts only) ----
   server.tool(
     "glossary_create",
@@ -110,6 +123,8 @@ export function registerGlossaryTools(server: McpServer, env: Env, actor: Actor)
     { id: z.number().int().positive(), ...glossaryUpdateShape },
     async (args) => {
       const { id, relatedTermIds, ...data } = args;
+      const blocked = await editBlocked(id);
+      if (blocked) return errorContent(blocked);
       await svc().update(id, data);
       if (relatedTermIds) await svc().setRelatedTerms(id, relatedTermIds);
       await cache().invalidateGlossary();
@@ -122,11 +137,16 @@ export function registerGlossaryTools(server: McpServer, env: Env, actor: Actor)
     "Replace the set of related terms for a glossary term.",
     { termId: z.number().int().positive(), relatedTermIds: z.array(z.number().int().positive()) },
     async (args) => {
+      const blocked = await editBlocked(args.termId);
+      if (blocked) return errorContent(blocked);
       await svc().setRelatedTerms(args.termId, args.relatedTermIds);
       await cache().invalidateGlossary();
       return jsonContent({ success: true });
     }
   );
+
+  // ---- Reviewer+ (REST: DELETE /glossary/:id needs reviewer) ----
+  if (!actorHasRole(actor, "reviewer")) return;
 
   server.tool(
     "glossary_delete",
@@ -138,6 +158,9 @@ export function registerGlossaryTools(server: McpServer, env: Env, actor: Actor)
       return jsonContent({ success: true, deletedTermId: args.id });
     }
   );
+
+  // ---- Admin only (REST: POST /glossary/categories needs admin) ----
+  if (!actorHasRole(actor, "admin")) return;
 
   server.tool(
     "glossary_category_create",

@@ -1,5 +1,13 @@
 import { describe, it, expect } from "vitest";
-import { classifyRequest, resolveRole, hasMinRole, actorFromProps } from "../src/auth";
+import {
+  classifyRequest,
+  resolveRole,
+  hasMinRole,
+  actorFromProps,
+  actorFromStaticToken,
+  actorHasRole,
+  ANONYMOUS_ACTOR,
+} from "../src/auth";
 
 const TOKEN = "secret-write-token";
 
@@ -63,5 +71,19 @@ describe("role mapping", () => {
 
   it("lets any authenticated user write drafts", () => {
     expect(actorFromProps({ email: "a@b.com", role: "author" }).canWrite).toBe(true);
+  });
+
+  it("actorHasRole mirrors the REST role hierarchy (OPE-2035)", () => {
+    const author = actorFromProps({ email: "a@b.com", role: "author" });
+    const reviewer = actorFromProps({ email: "r@b.com", role: "reviewer" });
+    const admin = actorFromProps({ email: "x@b.com", role: "admin" });
+    expect(actorHasRole(author, "author")).toBe(true);
+    expect(actorHasRole(author, "reviewer")).toBe(false);
+    expect(actorHasRole(reviewer, "reviewer")).toBe(true);
+    expect(actorHasRole(reviewer, "admin")).toBe(false);
+    expect(actorHasRole(admin, "admin")).toBe(true);
+    // The static write token keeps full access; anonymous never passes.
+    expect(actorHasRole(actorFromStaticToken("bot@x"), "admin")).toBe(true);
+    expect(actorHasRole(ANONYMOUS_ACTOR, "author")).toBe(false);
   });
 });

@@ -1,27 +1,25 @@
 /**
  * Image tools (R2). MCP has no binary transport, so uploads take base64 and we
- * decode to bytes with atob (no Node Buffer). Content type is constrained to
- * the same allow-list the admin upload route uses, and size is capped at 10MB.
+ * decode to bytes with atob (no Node Buffer). The stored type comes from the
+ * bytes (same sniffing as the admin upload route; SVG refused), and size is
+ * capped at 10MB. Listing needs a sign-in; upload and delete need a reviewer,
+ * matching the REST routes (OPE-2035).
  */
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { ImageService } from "../../../src/services/image.service";
+import { sniffImageType, UPLOAD_IMAGE_TYPES } from "../../../src/utils/image-type";
 import { jsonContent, errorContent } from "./common";
 import type { Env } from "../env";
-import type { Actor } from "../auth";
+import { actorHasRole, type Actor } from "../auth";
 
 const MAX_BYTES = 10 * 1024 * 1024; // 10MB, matching admin/images.routes.ts
 
-const CONTENT_TYPES = {
-  "image/jpeg": "jpg",
-  "image/png": "png",
-  "image/webp": "webp",
-  "image/gif": "gif",
-  "image/svg+xml": "svg",
-} as const;
-
 export function registerImageTools(server: McpServer, env: Env, actor: Actor): void {
   const svc = () => new ImageService(env.IMAGES);
+
+  // Image keys (incl. ones attached to drafts) are internal: no anonymous listing.
+  if (!actor.isAuthenticated) return;
 
   // ---- Read ----
   server.tool(
@@ -35,19 +33,18 @@ export function registerImageTools(server: McpServer, env: Env, actor: Actor): v
     async (args) => jsonContent(await svc().list(args.prefix, args.limit, args.cursor))
   );
 
-  if (!actor.canWrite) return;
-
-  // ---- Writes ----
+  // ---- Writes: reviewer+ only ----
+  if (!actorHasRole(actor, "reviewer")) return;
   server.tool(
     "image_upload",
     "Upload an image to R2 from base64 data. Returns the public path (served by the main app at /images/...).",
     {
       image_base64: z.string().min(1, "base64 image data required"),
       content_type: z.enum(
-        Object.keys(CONTENT_TYPES) as [keyof typeof CONTENT_TYPES, ...(keyof typeof CONTENT_TYPES)[]]
+        Object.keys(UPLOAD_IMAGE_TYPES) as [keyof typeof UPLOAD_IMAGE_TYPES, ...(keyof typeof UPLOAD_IMAGE_TYPES)[]]
       ),
       folder: z.enum(["faq", "glossary"]),
-      filename: z.string().max(200).optional(),
+      filename: z.string().max(200).optional().describe("Ignored: the stored name is generated from the detected image type."),
     },
     async (args) => {
       // Strip any data URL prefix, then decode.
@@ -65,11 +62,16 @@ export function registerImageTools(server: McpServer, env: Env, actor: Actor): v
         return errorContent(`Image is ${bytes.byteLength} bytes; max is ${MAX_BYTES}.`);
       }
 
-      const ext = CONTENT_TYPES[args.content_type];
-      const filename = args.filename || `upload.${ext}`;
-      const path = ImageService.generatePath(filename, args.folder);
-      const blob = new Blob([bytes], { type: args.content_type });
-      const publicPath = await svc().upload(blob, path, args.content_type);
+      const sniffed = sniffImageType(bytes);
+      if (!sniffed) return errorContent("Not a JPEG, PNG, WebP or GIF image.");
+      if (sniffed !== args.content_type) {
+        return errorContent(`content_type is ${args.content_type} but the data is ${sniffed}.`);
+      }
+
+      // The extension always comes from the sniffed type, never the caller's filename.
+      const path = ImageService.generatePath(`upload.${UPLOAD_IMAGE_TYPES[sniffed]}`, args.folder);
+      const blob = new Blob([bytes], { type: sniffed });
+      const publicPath = await svc().upload(blob, path, sniffed);
       return jsonContent({ path: publicPath, bytes: bytes.byteLength, uploadedBy: actor.email });
     }
   );

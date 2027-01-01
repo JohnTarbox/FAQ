@@ -1,5 +1,6 @@
 /**
- * FAQ tools. Reads are always registered; writes only when `actor.canWrite`.
+ * FAQ tools. Reads are always registered; draft writes only when `actor.canWrite`;
+ * delete/tag/category tools only for the role the REST API requires (OPE-2035).
  * All writes go through FaqService, which creates content as `draft` and writes
  * an audit row keyed by `actor.email` — so drafts-only is enforced by the
  * service, not re-implemented here. After every mutation we invalidate the KV
@@ -21,7 +22,7 @@ import {
 } from "../../../src/validation";
 import { jsonContent, errorContent, slugify, blankToUndefined } from "./common";
 import type { Env } from "../env";
-import type { Actor } from "../auth";
+import { actorHasRole, type Actor } from "../auth";
 
 const FAQ_STATUS = z.enum(["draft", "pending_review", "published", "rejected"]);
 
@@ -178,6 +179,9 @@ export function registerFaqTools(server: McpServer, env: Env, actor: Actor): voi
     }
   );
 
+  // ---- Reviewer+ (REST: DELETE /faq/:id, POST /tags need reviewer) ----
+  if (!actorHasRole(actor, "reviewer")) return;
+
   server.tool(
     "faq_delete",
     "Delete a FAQ entry and all its versions (cascade). Logs an audit entry. Irreversible.",
@@ -188,6 +192,19 @@ export function registerFaqTools(server: McpServer, env: Env, actor: Actor): voi
       return jsonContent({ success: true, deletedEntryId: args.entryId });
     }
   );
+
+  server.tool("faq_tag_create", "Create a FAQ tag.", createTagSchema.shape, async (args) => {
+    const tag = await db()
+      .insert(schema.faqTags)
+      .values({ name: args.name, slug: args.slug || slugify(args.name) })
+      .returning()
+      .get();
+    await cache().invalidateFaq();
+    return jsonContent(tag);
+  });
+
+  // ---- Admin only (REST: POST /categories needs admin) ----
+  if (!actorHasRole(actor, "admin")) return;
 
   server.tool(
     "faq_category_create",
@@ -208,14 +225,4 @@ export function registerFaqTools(server: McpServer, env: Env, actor: Actor): voi
       return jsonContent(category);
     }
   );
-
-  server.tool("faq_tag_create", "Create a FAQ tag.", createTagSchema.shape, async (args) => {
-    const tag = await db()
-      .insert(schema.faqTags)
-      .values({ name: args.name, slug: args.slug || slugify(args.name) })
-      .returning()
-      .get();
-    await cache().invalidateFaq();
-    return jsonContent(tag);
-  });
 }
