@@ -1,7 +1,9 @@
 /**
  * Role gates added by OPE-2035: glossary publishing / live edits and image
  * management need a reviewer; uploads are sniffed (no SVG); /images/* is served
- * so a stored file can never run as a page on this origin.
+ * so a stored file can never run as a page on this origin. Also: changing a live
+ * FAQ's metadata needs a reviewer, public pages never show draft related terms,
+ * and the older REST role guards each have a test.
  */
 import { describe, it, expect, beforeAll } from 'vitest';
 import { env, SELF } from 'cloudflare:test';
@@ -144,5 +146,105 @@ describe('Public /images/* serving headers (OPE-2035)', () => {
     expect(res.headers.get('Content-Type')).toBe('image/png');
     expect(res.headers.get('Content-Disposition')).toBeNull();
     expect(res.headers.get('X-Content-Type-Options')).toBe('nosniff');
+  });
+});
+
+const ADMIN = { 'X-Mock-User-Email': 'admin@test.com', 'X-Mock-User-Role': 'admin' };
+
+function send(method: string, path: string, headers: Record<string, string>, body?: object) {
+  return SELF.fetch(`http://localhost${path}`, {
+    method,
+    headers: body ? { 'Content-Type': 'application/json', ...headers } : headers,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+}
+
+async function insertRow(sql: string, ...args: unknown[]): Promise<number> {
+  return (await env.DB.prepare(`${sql} RETURNING id`).bind(...args).first<{ id: number }>())!.id;
+}
+
+/** An FAQ with one version; `live` decides whether that version is published. */
+async function insertFaq(slug: string, live: boolean) {
+  const categoryId = await insertRow('INSERT INTO faq_categories (name, slug) VALUES (?, ?)', slug, `${slug}-cat`);
+  const entryId = await insertRow(
+    "INSERT INTO faq_entries (slug, category_id, is_featured, sort_order, created_by) VALUES (?, ?, 0, 5, 'admin@test.com')", slug, categoryId);
+  const versionId = await insertRow(
+    "INSERT INTO faq_versions (entry_id, version_number, question, answer, status, author_email) VALUES (?, 1, 'Q?', 'A', ?, 'other@test.com')",
+    entryId, live ? 'published' : 'pending_review');
+  if (live) await env.DB.prepare('UPDATE faq_entries SET live_version_id = ? WHERE id = ?').bind(versionId, entryId).run();
+  const tagIds = [
+    await insertRow('INSERT INTO faq_tags (name, slug) VALUES (?, ?)', slug, `${slug}-tag1`),
+    await insertRow('INSERT INTO faq_tags (name, slug) VALUES (?, ?)', slug, `${slug}-tag2`),
+  ];
+  for (const tagId of tagIds) {
+    await env.DB.prepare('INSERT INTO faq_entry_tags (entry_id, tag_id) VALUES (?, ?)').bind(entryId, tagId).run();
+  }
+  return { entryId, versionId, categoryId, tagIds };
+}
+
+async function faqState(entryId: number) {
+  const entry = await env.DB.prepare('SELECT slug, category_id, is_featured, sort_order, live_version_id FROM faq_entries WHERE id = ?').bind(entryId).first();
+  const tags = await env.DB.prepare('SELECT tag_id FROM faq_entry_tags WHERE entry_id = ? ORDER BY tag_id').bind(entryId).all<{ tag_id: number }>();
+  return { ...entry, tags: tags.results.map((t) => t.tag_id) };
+}
+
+describe('Live FAQ metadata needs a reviewer (OPE-2035)', () => {
+  beforeAll(async () => {
+    await runMigrations();
+  });
+
+  it('author cannot change any metadata of a live FAQ (403, nothing written)', async () => {
+    const faq = await insertFaq('live-meta-author', true);
+    const otherCategory = await insertRow("INSERT INTO faq_categories (name, slug) VALUES ('Other', 'live-meta-other')");
+    const before = await faqState(faq.entryId);
+    const changes: object[] = [
+      { slug: 'hijacked' },
+      { isFeatured: true },
+      { sortOrder: 0 },
+      { categoryId: otherCategory },
+      { tagIds: [] },
+      { tagIds: [faq.tagIds[0]] },
+      // One real change among unchanged values is enough.
+      { categoryId: faq.categoryId, isFeatured: false, sortOrder: 6 },
+    ];
+    for (const change of changes) {
+      const res = await send('PUT', `/api/admin/faq/${faq.entryId}`, AUTHOR, change);
+      expect(res.status, JSON.stringify(change)).toBe(403);
+      expect(((await res.json()) as { error: string }).error).toContain('reviewer');
+      expect(await faqState(faq.entryId), JSON.stringify(change)).toEqual(before);
+    }
+  });
+
+  it('author can still save a draft of a live FAQ: the page resends the same metadata', async () => {
+    const faq = await insertFaq('live-meta-resend', true);
+    const before = await faqState(faq.entryId);
+    const version = await send('POST', `/api/admin/faq/${faq.entryId}/version`, AUTHOR, { question: 'Q2?', answer: 'A2' });
+    expect(version.status).toBe(201);
+    await version.arrayBuffer();
+    for (const same of [
+      { categoryId: faq.categoryId, isFeatured: false, sortOrder: 5 }, // what FaqEditPage sends
+      { slug: 'live-meta-resend', tagIds: [...faq.tagIds].reverse() }, // tag order is not a change
+    ]) {
+      const res = await send('PUT', `/api/admin/faq/${faq.entryId}`, AUTHOR, same);
+      expect(res.status, JSON.stringify(same)).toBe(200);
+      await res.arrayBuffer();
+    }
+    expect(await faqState(faq.entryId)).toEqual(before);
+  });
+
+  it('author can change the metadata of an FAQ that is not live', async () => {
+    const faq = await insertFaq('draft-meta-author', false);
+    const res = await send('PUT', `/api/admin/faq/${faq.entryId}`, AUTHOR, { slug: 'draft-meta-new', isFeatured: true, sortOrder: 1, tagIds: [] });
+    expect(res.status).toBe(200);
+    await res.arrayBuffer();
+    expect(await faqState(faq.entryId)).toMatchObject({ slug: 'draft-meta-new', is_featured: 1, sort_order: 1, tags: [] });
+  });
+
+  it('reviewer can change the metadata of a live FAQ', async () => {
+    const faq = await insertFaq('live-meta-reviewer', true);
+    const res = await send('PUT', `/api/admin/faq/${faq.entryId}`, REVIEWER, { isFeatured: true, sortOrder: 1, tagIds: [faq.tagIds[1]] });
+    expect(res.status).toBe(200);
+    await res.arrayBuffer();
+    expect(await faqState(faq.entryId)).toMatchObject({ is_featured: 1, sort_order: 1, tags: [faq.tagIds[1]] });
   });
 });

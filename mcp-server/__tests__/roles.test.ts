@@ -15,6 +15,15 @@ const glossary = vi.hoisted(() => ({
 vi.mock("../../src/services/glossary.service", () => ({
   GlossaryService: vi.fn(() => glossary),
 }));
+const faq = vi.hoisted(() => ({
+  liveMetadataChanges: vi.fn(),
+  updateEntry: vi.fn(),
+  setTags: vi.fn(),
+}));
+vi.mock("../../src/services/faq.service", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  FaqService: vi.fn(() => faq),
+}));
 vi.mock("../../src/services/cache.service", () => ({
   CacheService: vi.fn(() => ({ invalidateGlossary: vi.fn(), invalidateFaq: vi.fn() })),
 }));
@@ -123,6 +132,43 @@ describe("glossary edits of a published term need a reviewer (OPE-2035)", () => 
     expect(res.isError).toBeFalsy();
     expect(glossary.update).toHaveBeenCalled();
   });
+});
+
+describe("changing a live FAQ's metadata needs a reviewer (OPE-2035)", () => {
+  // Which values count as changed is FaqService.liveMetadataChanges, tested
+  // against D1 through the REST route in tests/api/roles.api.test.ts.
+  beforeEach(() => {
+    for (const fn of Object.values(faq)) fn.mockReset();
+  });
+  const calls = {
+    faq_update_entry: { id: 7, slug: "hijacked", tagIds: [1] },
+    faq_set_tags: { entryId: 7, tagIds: [1] },
+  };
+
+  for (const [name, args] of Object.entries(calls)) {
+    it(`author ${name} is refused when it would change a live FAQ, and nothing is written`, async () => {
+      faq.liveMetadataChanges.mockResolvedValue(["tags"]);
+      const res = await tools(okta("author"))[name].handler(args, {});
+      expect(res.isError).toBe(true);
+      expect(faq.liveMetadataChanges).toHaveBeenCalledWith(7, expect.objectContaining({ tagIds: [1] }));
+      expect(faq.updateEntry).not.toHaveBeenCalled();
+      expect(faq.setTags).not.toHaveBeenCalled();
+    });
+
+    it(`author ${name} goes through when nothing live changes`, async () => {
+      faq.liveMetadataChanges.mockResolvedValue([]);
+      const res = await tools(okta("author"))[name].handler(args, {});
+      expect(res.isError).toBeFalsy();
+      expect(faq.setTags).toHaveBeenCalledWith(7, [1]);
+    });
+
+    it(`reviewer ${name} may change a live FAQ`, async () => {
+      faq.liveMetadataChanges.mockResolvedValue(["tags"]);
+      const res = await tools(okta("reviewer"))[name].handler(args, {});
+      expect(res.isError).toBeFalsy();
+      expect(faq.setTags).toHaveBeenCalledWith(7, [1]);
+    });
+  }
 });
 
 describe("image_upload sniffs the bytes (OPE-2035)", () => {

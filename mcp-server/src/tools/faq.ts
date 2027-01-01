@@ -1,6 +1,7 @@
 /**
  * FAQ tools. Reads are always registered; draft writes only when `actor.canWrite`;
  * delete/tag/category tools only for the role the REST API requires (OPE-2035).
+ * Changing the metadata or tags of a live FAQ also needs a reviewer.
  * All writes go through FaqService, which creates content as `draft` and writes
  * an audit row keyed by `actor.email` — so drafts-only is enforced by the
  * service, not re-implemented here. After every mutation we invalidate the KV
@@ -9,7 +10,7 @@
 import { z } from "zod";
 import { drizzle } from "drizzle-orm/d1";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { FaqService } from "../../../src/services/faq.service";
+import { FaqService, LIVE_METADATA_ERROR } from "../../../src/services/faq.service";
 import { SearchService } from "../../../src/services/search.service";
 import { CacheService } from "../../../src/services/cache.service";
 import * as schema from "../../../src/db/schema";
@@ -111,6 +112,17 @@ export function registerFaqTools(server: McpServer, env: Env, actor: Actor): voi
 
   if (!actor.canWrite) return;
 
+  /** Authors may not change what a live FAQ shows; resending the same values is fine. */
+  async function metadataBlocked(
+    entryId: number,
+    data: Parameters<FaqService["liveMetadataChanges"]>[1]
+  ): Promise<string | null> {
+    if (actorHasRole(actor, "reviewer")) return null;
+    const changes = await svc().liveMetadataChanges(entryId, data);
+    if (!changes) return `FAQ ${entryId} not found.`;
+    return changes.length > 0 ? LIVE_METADATA_ERROR : null;
+  }
+
   // ---- Writes (drafts only) ----
   server.tool(
     "faq_create",
@@ -153,9 +165,11 @@ export function registerFaqTools(server: McpServer, env: Env, actor: Actor): voi
 
   server.tool(
     "faq_update_entry",
-    "Update FAQ entry metadata only (category, featured flag, sort order, slug, tags). Does not change published content — use faq_create_version for content edits.",
+    "Update FAQ entry metadata only (category, featured flag, sort order, slug, tags). Does not change published content — use faq_create_version for content edits. Changing these on a live FAQ needs the reviewer role.",
     { id: z.number().int().positive(), ...updateFaqEntrySchema.shape },
     async (args) => {
+      const blocked = await metadataBlocked(args.id, args);
+      if (blocked) return errorContent(blocked);
       await svc().updateEntry(args.id, {
         categoryId: args.categoryId,
         isFeatured: args.isFeatured,
@@ -170,9 +184,11 @@ export function registerFaqTools(server: McpServer, env: Env, actor: Actor): voi
 
   server.tool(
     "faq_set_tags",
-    "Replace the full tag set on a FAQ entry.",
+    "Replace the full tag set on a FAQ entry. Changing the tags of a live FAQ needs the reviewer role.",
     { entryId: z.number().int().positive(), tagIds: z.array(z.number().int().positive()) },
     async (args) => {
+      const blocked = await metadataBlocked(args.entryId, { tagIds: args.tagIds });
+      if (blocked) return errorContent(blocked);
       await svc().setTags(args.entryId, args.tagIds);
       await cache().invalidateFaq();
       return jsonContent({ success: true });
