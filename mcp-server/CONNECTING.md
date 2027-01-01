@@ -40,7 +40,8 @@ Best for using it from the web / another computer without copying secrets.
 
 Your writes are attributed to your real Okta email in the audit log. Your role
 (`admin`/`reviewer`/`author`) comes from your Okta `CMS-*` groups; any of them
-can create drafts.
+can create drafts. The connection lasts 30 days; after that Claude asks you to
+sign in again, which also picks up any change to your role.
 
 ---
 

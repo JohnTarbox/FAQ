@@ -52,14 +52,15 @@ async function codeChallenge(verifier: string): Promise<string> {
 
 /**
  * Build the Okta authorize URL and persist the PKCE verifier + the downstream
- * auth request under a freshly generated state value (returned embedded in the
- * URL). Call from GET /authorize.
+ * auth request under a freshly generated state value (embedded in the URL and
+ * also returned, so the caller can bind it to the browser with a cookie that
+ * /callback checks — OPE-2036). Call only after the user has consented.
  */
 export async function buildOktaAuthUrl(
   kv: KVNamespace,
   config: OktaConfig,
   oauthReqInfo: unknown
-): Promise<string> {
+): Promise<{ url: string; state: string }> {
   const state = randomString(32);
   const verifier = randomString(32);
   const challenge = await codeChallenge(verifier);
@@ -76,7 +77,7 @@ export async function buildOktaAuthUrl(
     code_challenge: challenge,
     code_challenge_method: "S256",
   });
-  return `https://${config.domain}/oauth2/v1/authorize?${params}`;
+  return { url: `https://${config.domain}/oauth2/v1/authorize?${params}`, state };
 }
 
 /**

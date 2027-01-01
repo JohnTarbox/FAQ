@@ -17,6 +17,7 @@ import { McpAgent } from "agents/mcp";
 import { getCurrentAgent } from "agents";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { OktaHandler } from "./oauth/okta-handler";
+import { OAUTH_PROVIDER_OPTIONS } from "./oauth/provider-options";
 import { registerAllTools, buildServer, SERVER_INFO } from "./server";
 import {
   classifyRequest,
@@ -30,7 +31,7 @@ import {
   type ConnectionLike,
   type TransportPrivates,
 } from "./transport-collision-fix";
-import { enforceRateLimit } from "./ratelimit";
+import { enforceRateLimit, isRateLimitedOAuthPath, oauthRateLimitResponse } from "./ratelimit";
 import type { Env, UserProps } from "./env";
 
 const DEFAULT_ACTOR_EMAIL = "mcp-bot@aprsfoundation.org";
@@ -118,9 +119,7 @@ const oauthProvider = new OAuthProvider({
     "/sse": FaqMcp.serveSSE("/sse") as any,
   },
   defaultHandler: OktaHandler as any,
-  authorizeEndpoint: "/authorize",
-  tokenEndpoint: "/token",
-  clientRegistrationEndpoint: "/register",
+  ...OAUTH_PROVIDER_OPTIONS,
 });
 
 // ---------------------------------------------------------------------------
@@ -176,8 +175,14 @@ export default {
       case "static-write":
         return handleStaticTokenMcp(request, env);
       case "oauth":
-      default:
+      default: {
+        // Open registration and the consent page: throttle per client IP.
+        if (isRateLimitedOAuthPath(url.pathname)) {
+          const limited = await enforceRateLimit(env.OAUTH_RATE_LIMITER, request, oauthRateLimitResponse);
+          if (limited) return limited;
+        }
         return oauthProvider.fetch(request, env, ctx);
+      }
     }
   },
 } satisfies ExportedHandler<Env>;
