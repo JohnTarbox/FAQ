@@ -25,6 +25,8 @@ export interface Env {
 
   /** Per-IP rate limiter for the anonymous public-read surface (optional). */
   READ_RATE_LIMITER?: import("./ratelimit").RateLimiter;
+  /** Per-IP rate limiter for /register and /authorize (optional, OPE-2036). */
+  OAUTH_RATE_LIMITER?: import("./ratelimit").RateLimiter;
 }
 
 /**
