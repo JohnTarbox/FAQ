@@ -248,3 +248,38 @@ describe('Live FAQ metadata needs a reviewer (OPE-2035)', () => {
     expect(await faqState(faq.entryId)).toMatchObject({ is_featured: 1, sort_order: 1, tags: [faq.tagIds[1]] });
   });
 });
+
+describe('Related terms: drafts stay out of public reads (OPE-2035)', () => {
+  let mainId: number;
+  beforeAll(async () => {
+    await runMigrations();
+    mainId = await insertTerm('rel-main', 'published');
+    const live = await insertTerm('rel-live', 'published');
+    const draft = await insertTerm('rel-secret-draft', 'draft');
+    for (const id of [live, draft]) {
+      await env.DB.prepare('INSERT INTO term_relationships (term_id, related_term_id) VALUES (?, ?)').bind(mainId, id).run();
+    }
+  });
+
+  it('the public API and page list only published related terms', async () => {
+    for (const path of ['/api/glossary/rel-main', '/glossary/rel-main']) {
+      const body = await (await SELF.fetch(`http://localhost${path}`)).text();
+      expect(body, path).toContain('rel-live');
+      expect(body, path).not.toContain('rel-secret-draft');
+    }
+  });
+
+  it('a term cached before this fix is not served from the cache', async () => {
+    await env.CACHE.put('faq-glossary:glossary:detail:rel-main', JSON.stringify({
+      term: 'rel-main', slug: 'rel-main', relatedTerms: [{ term: 'rel-secret-draft', slug: 'rel-secret-draft', shortDefinition: 'Original.' }],
+    }));
+    const body = await (await SELF.fetch('http://localhost/api/glossary/rel-main')).text();
+    expect(body).not.toContain('rel-secret-draft');
+  });
+
+  it('the admin editor still gets every related term', async () => {
+    const res = await send('GET', `/api/admin/glossary/${mainId}`, AUTHOR);
+    const body = await res.json() as { relatedTerms: Array<{ slug: string }> };
+    expect(body.relatedTerms.map((t) => t.slug).sort()).toEqual(['rel-live', 'rel-secret-draft']);
+  });
+});

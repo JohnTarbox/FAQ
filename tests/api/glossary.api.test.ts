@@ -41,7 +41,7 @@ describe('Glossary Public API', () => {
   it('GET /api/glossary and /api/glossary/:slug return only public fields, fresh and cached', async () => {
     const targets = [
       ['http://localhost/api/glossary', 'faq-glossary:glossary:all'],
-      ['http://localhost/api/glossary/4-h', 'faq-glossary:glossary:detail:4-h'],
+      ['http://localhost/api/glossary/4-h', 'faq-glossary:glossary:detail-v2:4-h'],
     ];
     for (const [url, key] of targets) {
       await env.CACHE.delete(key);
