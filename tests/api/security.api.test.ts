@@ -197,6 +197,72 @@ describe('admin cross-site write guard (OPE-2037)', () => {
     expect(await res.json()).toEqual({ error: 'No file provided' });
   });
 
+  /**
+   * What a browser sends for fetch(url, { method: 'POST' }) with no body:
+   * Content-Length: 0 and no Content-Type, which workerd exposes as a non-null,
+   * empty body stream.
+   */
+  function bodyless(path: string, method: string, headers: Record<string, string> = {}) {
+    const req = new Request(`http://localhost${path}`, {
+      method,
+      headers: { Origin: 'http://localhost', 'Sec-Fetch-Site': 'same-origin', 'Content-Length': '0', ...MOCK_AUTHOR, ...headers },
+      body: new Uint8Array(0),
+    });
+    expect(req.body).not.toBeNull();
+    expect(req.headers.get('Content-Type')).toBeNull();
+    return callWorker(req.url, req, {});
+  }
+
+  it('allows the admin buttons that POST with no body (Content-Length: 0)', async () => {
+    const read = await bodyless('/api/admin/notifications/read-all', 'POST');
+    expect(read.status).toBe(200);
+    await read.arrayBuffer();
+    // Reaches the route, which answers 400 "Version not found", not 415.
+    const submit = await bodyless('/api/admin/faq/version/999999/submit', 'POST');
+    expect(await submit.json()).toEqual({ error: 'Version not found' });
+    const approve = await bodyless('/api/admin/faq/version/999999/approve', 'POST');
+    expect(await approve.json()).toEqual({ error: 'Version not found' });
+  });
+
+  it('allows a DELETE with no body (Content-Length: 0)', async () => {
+    const res = await bodyless('/api/admin/tags/999999', 'DELETE');
+    expect(res.status).toBe(200);
+    await res.arrayBuffer();
+  });
+
+  it('still refuses a body-less write from another site', async () => {
+    for (const method of ['POST', 'DELETE']) {
+      const res = await bodyless('/api/admin/notifications/read-all', method, { Origin: 'https://evil.example', 'Sec-Fetch-Site': 'cross-site' });
+      expect(res.status, method).toBe(403);
+      await res.arrayBuffer();
+    }
+  });
+
+  it('refuses a cross-site form post, by Origin and, without one, by Sec-Fetch-Site', async () => {
+    for (const from of [{ Origin: 'https://evil.example' }, { Origin: 'null' }, { 'Sec-Fetch-Site': 'cross-site' }] as Record<string, string>[]) {
+      const res = await SELF.fetch('http://localhost/api/admin/tags', {
+        method: 'POST',
+        headers: { ...from, 'Content-Type': 'application/x-www-form-urlencoded', ...MOCK_AUTHOR },
+        body: 'name=forged',
+      });
+      expect(res.status).toBe(403);
+      await res.arrayBuffer();
+    }
+  });
+
+  it('refuses a body announced by Content-Length or Transfer-Encoding with no Content-Type', async () => {
+    for (const announced of [{ 'Content-Length': '2' }, { 'Transfer-Encoding': 'chunked' }] as Record<string, string>[]) {
+      const req = new Request('http://localhost/api/admin/tags', {
+        method: 'POST',
+        headers: { Origin: 'http://localhost', ...announced, ...MOCK_AUTHOR },
+        body: new TextEncoder().encode('{}'),
+      });
+      const res = await callWorker(req.url, req, {});
+      expect(res.status).toBe(415);
+      await res.arrayBuffer();
+    }
+  });
+
   it('allows a bodiless same-origin DELETE', async () => {
     const res = await SELF.fetch('http://localhost/api/admin/tags/999999', {
       method: 'DELETE',

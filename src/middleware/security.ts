@@ -108,6 +108,17 @@ function mediaType(contentType: string | undefined): string {
 }
 
 /**
+ * Whether the request carries a body, judged from its headers. `request.body`
+ * can't be used: for a POST with no body browsers send Content-Length: 0, and
+ * workerd exposes that as a non-null, empty stream.
+ */
+function announcesBody(headers: Headers): boolean {
+  if (headers.has('Content-Type') || headers.has('Transfer-Encoding')) return true;
+  const length = headers.get('Content-Length');
+  return length !== null && length.trim() !== '0';
+}
+
+/**
  * Rejects state-changing admin calls that come from another site. The session
  * cookie alone can't tell a real admin click from a forged request, so:
  *  1. Origin (or, when a browser leaves it out, Sec-Fetch-Site) must be this
@@ -136,8 +147,7 @@ export const adminWriteGuard = createMiddleware<AppEnv>(async (c, next) => {
   }
 
   const type = mediaType(c.req.header('Content-Type'));
-  const hasBody = c.req.raw.body !== null || type !== '';
-  if (hasBody) {
+  if (announcesBody(c.req.raw.headers)) {
     const allowed = type === 'application/json'
       || (type === 'multipart/form-data' && MULTIPART_PATHS.has(c.req.path));
     if (!allowed) {
