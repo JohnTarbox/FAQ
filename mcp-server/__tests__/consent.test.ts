@@ -18,7 +18,8 @@ import {
 } from "../src/oauth/consent";
 
 const ORIGIN = "https://mcp.faq.aprs.works";
-const OKTA = "example.okta.com";
+// Reserved .invalid name: even a broken gate can never reach a real Okta tenant.
+const OKTA = "tenant.okta.invalid";
 const ATTACKER_REDIRECT = "https://attacker.example/cb";
 
 // --- in-memory KV ----------------------------------------------------------
@@ -155,6 +156,8 @@ function postConsent(
 
 beforeEach(() => {
   kv = new MemoryKV();
+  // No test may reach the network; tests that expect a fetch override this.
+  vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("network disabled in tests"));
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -337,7 +340,7 @@ describe("GET /callback", () => {
 
   it("refuses an Okta state this browser did not start (no state cookie)", async () => {
     const { state } = await approvedFlow();
-    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("unexpected", { status: 599 }));
     const res = await call(`/callback?code=okta-code&state=${state}`);
     expect(res.status).toBe(400);
     expect(await res.text()).toContain("not started in this browser");
@@ -349,7 +352,7 @@ describe("GET /callback", () => {
   it("refuses when the state cookie belongs to a different flow", async () => {
     const { state } = await approvedFlow();
     const other = await approvedFlow();
-    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("unexpected", { status: 599 }));
     const res = await call(`/callback?code=okta-code&state=${state}`, {
       headers: { Cookie: `${OKTA_STATE_COOKIE}=${other.stateCookie}` },
     });
