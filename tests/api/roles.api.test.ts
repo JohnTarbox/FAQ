@@ -283,3 +283,66 @@ describe('Related terms: drafts stay out of public reads (OPE-2035)', () => {
     expect(body.relatedTerms.map((t) => t.slug).sort()).toEqual(['rel-live', 'rel-secret-draft']);
   });
 });
+
+describe('Older REST role guards (OPE-2035)', () => {
+  beforeAll(async () => {
+    await runMigrations();
+  });
+  const count = async (sql: string, ...args: unknown[]) =>
+    (await env.DB.prepare(`SELECT COUNT(*) AS n FROM ${sql}`).bind(...args).first<{ n: number }>())!.n;
+
+  it('FAQ delete needs a reviewer', async () => {
+    const { entryId } = await insertFaq('guard-delete', true);
+    expect((await send('DELETE', `/api/admin/faq/${entryId}`, AUTHOR)).status).toBe(403);
+    expect(await count('faq_entries WHERE id = ?', entryId)).toBe(1);
+    expect((await send('DELETE', `/api/admin/faq/${entryId}`, REVIEWER)).status).toBe(200);
+    expect(await count('faq_entries WHERE id = ?', entryId)).toBe(0);
+  });
+
+  it('FAQ approve needs a reviewer', async () => {
+    const { entryId, versionId } = await insertFaq('guard-approve', false);
+    expect((await send('POST', `/api/admin/faq/version/${versionId}/approve`, AUTHOR)).status).toBe(403);
+    expect((await faqState(entryId)) as { live_version_id?: number | null }).toMatchObject({ live_version_id: null });
+    expect((await send('POST', `/api/admin/faq/version/${versionId}/approve`, REVIEWER)).status).toBe(200);
+    expect((await faqState(entryId)) as { live_version_id?: number | null }).toMatchObject({ live_version_id: versionId });
+  });
+
+  it('tag create needs a reviewer', async () => {
+    const body = { name: 'Guard', slug: 'guard-tag' };
+    expect((await send('POST', '/api/admin/tags', AUTHOR, body)).status).toBe(403);
+    expect(await count("faq_tags WHERE slug = 'guard-tag'")).toBe(0);
+    expect((await send('POST', '/api/admin/tags', REVIEWER, body)).status).toBe(201);
+  });
+
+  it('FAQ category create needs an admin', async () => {
+    const body = { name: 'Guard', slug: 'guard-category' };
+    for (const who of [AUTHOR, REVIEWER]) expect((await send('POST', '/api/admin/categories', who, body)).status).toBe(403);
+    expect(await count("faq_categories WHERE slug = 'guard-category'")).toBe(0);
+    expect((await send('POST', '/api/admin/categories', ADMIN, body)).status).toBe(201);
+  });
+
+  it('glossary category create needs an admin', async () => {
+    const body = { name: 'Guard', slug: 'guard-gcategory' };
+    for (const who of [AUTHOR, REVIEWER]) expect((await send('POST', '/api/admin/glossary/categories', who, body)).status).toBe(403);
+    expect(await count("glossary_categories WHERE slug = 'guard-gcategory'")).toBe(0);
+    expect((await send('POST', '/api/admin/glossary/categories', ADMIN, body)).status).toBe(201);
+  });
+
+  it('suggestion accept needs a reviewer', async () => {
+    const id = await insertRow(
+      "INSERT INTO faq_suggestions (question, answer, source_type, batch_id) VALUES ('Guard accept?', 'A', 'web', 'b')");
+    const status = async () => (await env.DB.prepare('SELECT status FROM faq_suggestions WHERE id = ?').bind(id).first<{ status: string }>())!.status;
+    expect((await send('POST', `/api/admin/suggestions/${id}/accept`, AUTHOR, {})).status).toBe(403);
+    expect(await status()).toBe('new');
+    expect((await send('POST', `/api/admin/suggestions/${id}/accept`, REVIEWER, {})).status).toBe(200);
+    expect(await status()).toBe('accepted');
+  });
+
+  it('glossary import needs an admin', async () => {
+    const body = { items: [{ term: 'Guard import', slug: 'guard-import', shortDefinition: 'S' }] };
+    for (const who of [AUTHOR, REVIEWER]) expect((await send('POST', '/api/admin/import/glossary', who, body)).status).toBe(403);
+    expect(await count("glossary_terms WHERE slug = 'guard-import'")).toBe(0);
+    expect((await send('POST', '/api/admin/import/glossary', ADMIN, body)).status).toBe(200);
+    expect(await count("glossary_terms WHERE slug = 'guard-import'")).toBe(1);
+  });
+});
