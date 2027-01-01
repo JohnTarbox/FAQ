@@ -4,6 +4,11 @@ import { FaqService } from '../services/faq.service';
 import { SearchService } from '../services/search.service';
 import { CacheService } from '../services/cache.service';
 import { toPublicFaq } from '../utils/public-fields';
+import { clampInt } from '../middleware/security';
+
+/** Search page size bounds. limit=-1 would mean "no limit" to SQLite. */
+export const SEARCH_LIMIT_MAX = 100;
+export const SEARCH_OFFSET_MAX = 10_000;
 
 export const faqRoutes = new Hono<AppEnv>();
 
@@ -31,8 +36,8 @@ faqRoutes.get('/search', async (c) => {
   }
 
   const search = new SearchService(c.env.DB);
-  const limit = Number(c.req.query('limit')) || 20;
-  const offset = Number(c.req.query('offset')) || 0;
+  const limit = clampInt(c.req.query('limit'), 20, 1, SEARCH_LIMIT_MAX);
+  const offset = clampInt(c.req.query('offset'), 0, 0, SEARCH_OFFSET_MAX);
   const results = await search.searchFaq(q, limit, offset);
 
   return c.json({ query: q, results });

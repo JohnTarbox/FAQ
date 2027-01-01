@@ -32,6 +32,7 @@ import {
   type TransportPrivates,
 } from "./transport-collision-fix";
 import { enforceRateLimit, isRateLimitedOAuthPath, oauthRateLimitResponse } from "./ratelimit";
+import { withSecurityHeaders } from "./security-headers";
 import type { Env, UserProps } from "./env";
 
 const DEFAULT_ACTOR_EMAIL = "mcp-bot@aprsfoundation.org";
@@ -154,35 +155,40 @@ function infoJson(body: unknown): Response {
 // ---------------------------------------------------------------------------
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-    const url = new URL(request.url);
-    const auth = request.headers.get("Authorization");
-    // Anonymous read access is an explicit opt-in (?anon=1). A bare /mcp with no
-    // token instead falls through to the OAuth provider's 401 challenge, which
-    // is what claude.ai / cowork needs to launch the Okta login.
-    const allowAnon = url.searchParams.get("anon") === "1";
-    const route = classifyRequest(request.method, url.pathname, auth, env.MCP_WRITE_TOKEN, allowAnon);
-
-    switch (route) {
-      case "info":
-        return infoJson({ ...SERVER_INFO, description: "FAQ/Glossary MCP server" });
-      case "version":
-        return infoJson({ ...SERVER_INFO });
-      case "open-read": {
-        // Anonymous reads only: throttle per client IP to protect D1.
-        const limited = await enforceRateLimit(env.READ_RATE_LIMITER, request);
-        return limited ?? handleOpenReadMcp(request, env);
-      }
-      case "static-write":
-        return handleStaticTokenMcp(request, env);
-      case "oauth":
-      default: {
-        // Open registration and the consent page: throttle per client IP.
-        if (isRateLimitedOAuthPath(url.pathname)) {
-          const limited = await enforceRateLimit(env.OAUTH_RATE_LIMITER, request, oauthRateLimitResponse);
-          if (limited) return limited;
-        }
-        return oauthProvider.fetch(request, env, ctx);
-      }
-    }
+    return withSecurityHeaders(await dispatch(request, env, ctx));
   },
 } satisfies ExportedHandler<Env>;
+
+/** Picks the surface for a request (see auth.ts:classifyRequest). */
+async function dispatch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  const url = new URL(request.url);
+  const auth = request.headers.get("Authorization");
+  // Anonymous read access is an explicit opt-in (?anon=1). A bare /mcp with no
+  // token instead falls through to the OAuth provider's 401 challenge, which
+  // is what claude.ai / cowork needs to launch the Okta login.
+  const allowAnon = url.searchParams.get("anon") === "1";
+  const route = classifyRequest(request.method, url.pathname, auth, env.MCP_WRITE_TOKEN, allowAnon);
+
+  switch (route) {
+    case "info":
+      return infoJson({ ...SERVER_INFO, description: "FAQ/Glossary MCP server" });
+    case "version":
+      return infoJson({ ...SERVER_INFO });
+    case "open-read": {
+      // Anonymous reads only: throttle per client IP to protect D1.
+      const limited = await enforceRateLimit(env.READ_RATE_LIMITER, request);
+      return limited ?? handleOpenReadMcp(request, env);
+    }
+    case "static-write":
+      return handleStaticTokenMcp(request, env);
+    case "oauth":
+    default: {
+      // Open registration and the consent page: throttle per client IP.
+      if (isRateLimitedOAuthPath(url.pathname)) {
+        const limited = await enforceRateLimit(env.OAUTH_RATE_LIMITER, request, oauthRateLimitResponse);
+        if (limited) return limited;
+      }
+      return oauthProvider.fetch(request, env, ctx);
+    }
+  }
+}
