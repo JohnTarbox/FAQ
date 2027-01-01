@@ -3,6 +3,7 @@ import { withSecurityHeaders, API_CSP, HTML_CSP } from "../src/security-headers"
 import { timingSafeEqualStr } from "../src/timing-safe";
 import * as timingSafe from "../src/timing-safe";
 import { classifyRequest } from "../src/auth";
+import toml from "../wrangler.toml?raw";
 
 describe("withSecurityHeaders (OPE-2037)", () => {
   it("adds HSTS, nosniff, Referrer-Policy, X-Frame-Options and a locked-down CSP to JSON", async () => {
@@ -73,10 +74,7 @@ describe("timingSafeEqualStr (OPE-2037)", () => {
 });
 
 describe("wrangler.toml (OPE-2037)", () => {
-  it("turns off the *.workers.dev address", async () => {
-    const { readFileSync } = await import("node:fs");
-    const { fileURLToPath } = await import("node:url");
-    const toml = readFileSync(fileURLToPath(new URL("../wrangler.toml", import.meta.url).href), "utf8");
+  it("turns off the *.workers.dev address", () => {
     expect(toml).toMatch(/^workers_dev\s*=\s*false\s*$/m);
     expect(toml).not.toMatch(/^workers_dev\s*=\s*true/m);
   });
