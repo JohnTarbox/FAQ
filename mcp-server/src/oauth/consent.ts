@@ -133,16 +133,23 @@ export function redirectHost(redirectUri: string): string {
   }
 }
 
-/** Security headers for the consent page. `oktaOrigin` is allowed as a form
- * target because the approval POST answers with a redirect to Okta, and
- * browsers apply form-action to that redirect too. */
-export function consentPageHeaders(oktaOrigin: string): Record<string, string> {
+/**
+ * Security headers for the consent page.
+ *  - No form-action: browsers apply it to every redirect after the POST, so it
+ *    would block the final return to the client (any registered address). The
+ *    page has no scripts and escapes client-supplied values, so its one form
+ *    can only post to /authorize.
+ *  - Referrer-Policy same-origin, not no-referrer: under no-referrer browsers
+ *    send `Origin: null` on the form POST and the same-origin check refuses it.
+ *    Nothing is sent to other sites either way.
+ */
+export function consentPageHeaders(): Record<string, string> {
   return {
     "Content-Type": "text/html; charset=utf-8",
     "Cache-Control": "no-store",
     "X-Frame-Options": "DENY",
-    "Content-Security-Policy": `default-src 'none'; style-src 'unsafe-inline'; form-action 'self' ${oktaOrigin}; frame-ancestors 'none'; base-uri 'none'`,
-    "Referrer-Policy": "no-referrer",
+    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
+    "Referrer-Policy": "same-origin",
   };
 }
 

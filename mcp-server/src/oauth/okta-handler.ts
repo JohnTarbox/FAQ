@@ -121,7 +121,7 @@ app.get("/authorize", async (c) => {
     consentId,
     csrf,
   });
-  return c.body(html, 200, consentPageHeaders(`https://${c.env.OKTA_DOMAIN}`));
+  return c.body(html, 200, consentPageHeaders());
 });
 
 // Step 2: the consent form. Only a same-origin POST carrying the CSRF token

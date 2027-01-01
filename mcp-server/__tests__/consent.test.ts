@@ -214,6 +214,15 @@ describe("GET /authorize consent", () => {
     expect(res.headers.get("X-Frame-Options")).toBe("DENY");
     expect(res.headers.get("Content-Security-Policy")).toContain("frame-ancestors 'none'");
     expect(res.headers.get("Cache-Control")).toBe("no-store");
+    // "no-referrer" makes browsers send `Origin: null` on the form POST, which
+    // the POST handler refuses; "same-origin" keeps the real Origin.
+    expect(res.headers.get("Referrer-Policy")).toBe("same-origin");
+    // form-action would also apply to the redirects after the POST and block
+    // the return to the client, whose address can't be known in advance.
+    const csp = res.headers.get("Content-Security-Policy")!;
+    expect(csp).not.toContain("form-action");
+    expect(csp).toContain("default-src 'none'");
+    expect(csp).toContain("base-uri 'none'");
     // CSRF cookie: __Host-, HttpOnly, Secure, SameSite=Strict.
     const csrfLine = setCookieLines(res).find((l) => l.startsWith(`${CSRF_COOKIE}=`))!;
     expect(csrfLine).toMatch(/HttpOnly/);
@@ -274,6 +283,14 @@ describe("POST /authorize approval", () => {
       cookies,
       "https://attacker.example"
     );
+    expect(res.status).toBe(403);
+    expect(kv.keysWithPrefix("mcp_oauth:")).toEqual([]);
+  });
+
+  it("refuses an approval with Origin: null (opaque origin)", async () => {
+    const clientId = await register();
+    const { consentId, csrf, cookies } = await openConsent(clientId);
+    const res = await postConsent({ consent_id: consentId, csrf_token: csrf, action: "approve" }, cookies, "null");
     expect(res.status).toBe(403);
     expect(kv.keysWithPrefix("mcp_oauth:")).toEqual([]);
   });
