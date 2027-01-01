@@ -23,7 +23,9 @@ import { buildServer } from "../src/server";
 import { actorFromProps, actorFromStaticToken, type UserRole } from "../src/auth";
 import type { Env } from "../src/env";
 
-const fakeEnv = {} as unknown as Env;
+// R2 stub: only image_upload writes, and only if the bytes pass the sniff.
+const r2Put = vi.fn();
+const fakeEnv = { IMAGES: { put: r2Put } } as unknown as Env;
 
 type Registered = Record<
   string,
@@ -131,6 +133,17 @@ describe("image_upload sniffs the bytes (OPE-2035)", () => {
     const svg = '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>';
     const res = await upload({ image_base64: b64(svg), content_type: "image/png", folder: "faq" }, {});
     expect(res.isError).toBe(true);
+    expect(r2Put).not.toHaveBeenCalled();
+  });
+
+  it("stores a real PNG as image/png with a .png key", async () => {
+    r2Put.mockReset();
+    const png = String.fromCharCode(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d);
+    const res = await upload({ image_base64: b64(png), content_type: "image/png", folder: "faq", filename: "x.html" }, {});
+    expect(res.isError).toBeFalsy();
+    const [key, , opts] = r2Put.mock.calls[0];
+    expect(key).toMatch(/^images\/faq\/.+\.png$/);
+    expect(opts.httpMetadata.contentType).toBe("image/png");
   });
 
   it("no longer offers image/svg+xml as a content type", () => {
