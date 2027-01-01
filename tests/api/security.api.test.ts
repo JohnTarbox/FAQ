@@ -276,7 +276,7 @@ describe('__Host- session cookie (OPE-2037)', () => {
       headers: { Cookie: `__Host-session_id=${s2}` },
     }, PROD);
     expect(res.status).toBe(302);
-    const cookies = res.headers.getSetCookie();
+    const cookies: string[] = (res.headers as unknown as { getSetCookie(): string[] }).getSetCookie();
     expect(cookies.some((c) => c.startsWith('__Host-session_id=;') && c.includes('Secure') && c.includes('Path=/') && c.includes('Max-Age=0'))).toBe(true);
     expect(cookies.some((c) => c.startsWith('session_id=;') && c.includes('Max-Age=0'))).toBe(true);
     expect(await env.CACHE.get(`session:${s2}`)).toBeNull();
