@@ -48,9 +48,13 @@ async function handleSave() {
     const result = await create({ question: question.value, answer: answer.value, searchKeywords: searchKeywords.value, sourceUrl: sourceUrl.value || undefined, sourceTitle: sourceTitle.value || undefined, categoryId: categoryId.value });
     if (result) router.push(`/faq/${result.entry.id}`);
   } else {
-    await createVersion(id.value, { question: question.value, answer: answer.value, searchKeywords: searchKeywords.value, sourceUrl: sourceUrl.value || undefined, sourceTitle: sourceTitle.value || undefined });
-    await update(id.value, { categoryId: categoryId.value, isFeatured: isFeatured.value, sortOrder: sortOrder.value });
+    const version = await createVersion(id.value, { question: question.value, answer: answer.value, searchKeywords: searchKeywords.value, sourceUrl: sourceUrl.value || undefined, sourceTitle: sourceTitle.value || undefined });
+    if (!version) return; // the error bar says why
+    // No category comes back as null, which the API refuses: leave it out.
+    await update(id.value, { categoryId: categoryId.value ?? undefined, isFeatured: isFeatured.value, sortOrder: sortOrder.value });
+    const updateError = error.value; // loadById clears it
     await loadById(id.value);
+    if (updateError) error.value = `The draft was saved, but not the other settings. ${updateError}`;
   }
 }
 
