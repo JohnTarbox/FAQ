@@ -1,7 +1,7 @@
 import type { FC } from 'hono/jsx';
 import { raw } from 'hono/html';
 import { Layout } from '../components/Layout';
-import { sanitizeHtml } from '../utils/sanitize';
+import { sanitizeHtml, isHttpUrl } from '../utils/sanitize';
 
 interface FaqDetailProps {
   question: string;
@@ -53,7 +53,9 @@ export const FaqDetailPage: FC<FaqDetailProps> = ({ question, answer, slug, cate
 
           <div class="answer">{raw(safeAnswer)}</div>
 
-          {sourceUrl && (
+          {/* Only http(s) source links: rows stored before OPE-2034, or written by the
+              suggestion-accept path, never went through the URL validator. */}
+          {isHttpUrl(sourceUrl) && (
             <div class="source-attribution">
               Source: <a href={sourceUrl} target="_blank" rel="noopener noreferrer">
                 {sourceTitle || sourceUrl}
