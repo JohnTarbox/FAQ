@@ -1,7 +1,7 @@
 import type { FC } from 'hono/jsx';
 import { raw } from 'hono/html';
 import { Layout } from '../components/Layout';
-import { sanitizeHtml, isHttpUrl } from '../utils/sanitize';
+import { sanitizeHtml, isHttpUrl, stripTags } from '../utils/sanitize';
 
 interface FaqDetailProps {
   question: string;
@@ -12,10 +12,6 @@ interface FaqDetailProps {
   relatedFaqs?: Array<{ question: string; slug: string }>;
   sourceUrl?: string | null;
   sourceTitle?: string | null;
-}
-
-function stripHtml(html: string): string {
-  return html.replace(/<[^>]*>/g, '');
 }
 
 export const FaqDetailPage: FC<FaqDetailProps> = ({ question, answer, slug, category, tags, relatedFaqs, sourceUrl, sourceTitle }) => {
@@ -35,7 +31,7 @@ export const FaqDetailPage: FC<FaqDetailProps> = ({ question, answer, slug, cate
   const hasRelated = relatedFaqs && relatedFaqs.length > 0;
 
   return (
-    <Layout title={question} description={stripHtml(answer).substring(0, 160)} jsonLd={breadcrumbLd} currentPath="/faq">
+    <Layout title={question} description={stripTags(answer).substring(0, 160)} jsonLd={breadcrumbLd} currentPath="/faq">
       <nav class="breadcrumb">
         <a href="/">Home</a> <span>›</span> <a href="/faq">FAQ</a>
         {category && <><span>›</span> <a href={`/faq?category=${category.slug}`}>{category.name}</a></>}

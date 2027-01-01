@@ -5,7 +5,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { jsx } from 'hono/jsx';
-import { sanitizeHtml, safeUrl, isHttpUrl } from '../../src/utils/sanitize';
+import { sanitizeHtml, safeUrl, isHttpUrl, stripTags } from '../../src/utils/sanitize';
 import { jsonLdString } from '../../src/components/Layout';
 import { FaqDetailPage } from '../../src/pages/faq-detail';
 import { GlossaryDetailPage } from '../../src/pages/glossary-detail';
@@ -131,9 +131,149 @@ describe('sanitizeHtml: formatting that must survive', () => {
   });
 });
 
+describe('sanitizeHtml: named entities in attributes', () => {
+  it('keeps them as written instead of escaping them again', () => {
+    for (const html of [
+      '<img src="/a.png" alt="caf&eacute; &mdash; 5&nbsp;W &copy; &notin;">',
+      '<a href="/caf&eacute;?a=1&amp;b=2" title="&lt;N0CALL&gt; &amp; co">x</a>',
+      '<p title="&amp;eacute; is how you write it">x</p>',
+    ]) {
+      const out = sanitizeHtml(html);
+      expect(out).toBe(html);
+      expect(sanitizeHtml(out)).toBe(out);
+    }
+  });
+
+  // Every named character reference in the HTML standard that stands for ASCII
+  // text. Any of them could help spell a scheme, so each must be decoded before
+  // the scheme check. All others give non-ASCII text, which no scheme can contain.
+  const ASCII_ENTITIES = ('AMP DiacriticalGrave GT Hat LT NewLine QUOT Tab UnderBar VerticalLine amp apos ast bsol colon comma '
+    + 'commat dollar equals excl fjlig grave gt lbrace lbrack lcub lowbar lpar lsqb lt midast num percnt period plus quest quot '
+    + 'rbrace rbrack rcub rpar rsqb semi sol verbar vert').split(' ');
+
+  it('no named entity can smuggle a script URL', () => {
+    for (const e of [...ASCII_ENTITIES, 'nbsp', 'eacute', 'ZeroWidthSpace', 'nosuchentity']) {
+      for (const url of [`&${e};javascript:alert(1)`, `java&${e};script:alert(1)`, `javascript&${e};alert(1)`, `javascript&${e};:alert(1)`, `&#106;avascript&${e};&#58;alert(1)`]) {
+        const out = sanitizeHtml(`<a href="${url}">x</a>`);
+        expectInert(out);
+        // None of the ASCII ones may reach the browser as an entity it would decode.
+        if (ASCII_ENTITIES.includes(e) && !['amp', 'lt', 'gt', 'quot'].includes(e)) expect(out, url).not.toContain(`&${e};`);
+      }
+    }
+    for (const url of ['javascript&colon;alert(1)', 'java&Tab;script&colon;alert(1)', 'java&NewLine;script:alert(1)', '&Tab;javascript:alert(1)']) {
+      expect(sanitizeHtml(`<a href="${url}">x</a>`), url).toBe('<a>x</a>');
+    }
+  });
+
+  it('an escaped ampersand does not turn into an entity', () => {
+    expect(sanitizeHtml('<a href="java&amp;Tab;script:alert(1)">x</a>')).toBe('<a href="java&amp;Tab;script:alert(1)">x</a>');
+    expect(sanitizeHtml('<a href="javascript&amp;colon;alert(1)">x</a>')).toBe('<a href="javascript&amp;colon;alert(1)">x</a>');
+  });
+
+  it('the internal marker cannot be injected', () => {
+    for (const marker of ['\u{ffff}', '&#xffff;', '&#65535;', '\x00']) {
+      expect(sanitizeHtml(`<a href="javascript${marker}colon;alert(1)">x</a>`)).not.toMatch(/&colon;/);
+    }
+  });
+});
+
+describe('sanitizeHtml: content the allowlist must not lose', () => {
+  const kept = [
+    '<h2 id="getting-started">Start</h2><p><a href="#getting-started">Jump</a></p>',
+    '<h3 id="setup">Setup</h3><h4 id="Step_2">Two</h4>',
+    '<a href="tel:+12075550100">call</a>',
+    '<details open><summary>More</summary><p>Body</p></details><details><summary>s</summary></details>',
+    '<ol start="-3"><li value="-1">x</li></ol>',
+  ];
+  for (const html of kept) {
+    it(`keeps ${html.slice(0, 50)}`, () => expect(sanitizeHtml(html)).toBe(html));
+  }
+
+  it('drops heading ids that name a document, form or object property', () => {
+    for (const id of ['location', 'cookie', 'forms', 'body', 'title', 'action', 'submit', 'elements', 'constructor', 'getElementById', 'innerHTML', 'URL', 'Cookie', 'onclick']) {
+      expect(sanitizeHtml(`<h2 id="${id}">x</h2>`), id).toBe('<h2>x</h2>');
+    }
+  });
+
+  it('drops heading ids outside the safe characters, and ids on other elements', () => {
+    for (const id of ['', '1a', '_x', '__proto__', 'a b', 'a.b', 'a[b]', 'a:b', 'a&quot;b', 'caf&eacute;', 'x'.repeat(101)]) {
+      expect(sanitizeHtml(`<h2 id="${id}">x</h2>`), id).toBe('<h2>x</h2>');
+    }
+    expect(sanitizeHtml('<p id="setup-x">a</p><a id="setup-x">b</a><img id="setup-x" src="/a.png">')).toBe('<p>a</p><a>b</a><img src="/a.png">');
+  });
+
+  it('drops a start or value that is not a plain integer', () => {
+    for (const v of ['--1', '-', '1.5', '+1', '1e3', '-9999999']) {
+      expect(sanitizeHtml(`<ol start="${v}"><li value="${v}">x</li></ol>`), v).toBe('<ol><li>x</li></ol>');
+    }
+    expect(sanitizeHtml('<img src="/a.png" width="-5">')).toBe('<img src="/a.png">');
+  });
+});
+
+describe('sanitizeHtml: style on tables', () => {
+  it('refuses anything but a single pixel width', () => {
+    for (const style of [
+      'color:red',
+      'background:url(https://evil.example/x)',
+      'width:100px;background:url(//evil.example/x)',
+      'width:100px;position:fixed;top:0',
+      'position:fixed;width:100px',
+      'width:expression(alert(1))',
+      'width:calc(100px)',
+      'width:100%',
+      'width:-5px',
+      'width:100px/**/;color:red',
+      'width:100px&semi;color:red',
+      'width&colon;100px;color&colon;red',
+      '--x:1',
+    ]) {
+      expect(sanitizeHtml(`<table style="${style}"><colgroup><col style="${style}"></colgroup></table>`), style)
+        .toBe('<table><colgroup><col></colgroup></table>');
+    }
+    // Other elements get no style at all, not even a width.
+    expect(sanitizeHtml('<p style="width:100px">x</p><div style="width:100px">y</div>')).toBe('<p>x</p><div>y</div>');
+  });
+});
+
+describe('long inputs take linear time', () => {
+  // Each shape is built to make one scan restart or backtrack. At this size the
+  // quadratic versions took seconds; linear work takes a few milliseconds.
+  const N = 200_000;
+  const fill = (s: string, n = N) => s.repeat(Math.floor(n / s.length));
+  const shapes: Record<string, string> = {
+    'spaces inside a URL': `<a href="a${fill(' ')}b">x</a>`,
+    'control characters inside a URL': `<a href="a${fill('&#1;')}b">x</a>`,
+    'open tags then stray end tags': fill('<b>', N / 2) + fill('</i>', N / 2),
+    'nested tags closed in order': fill('<b>', N / 2) + fill('</b>', N / 2),
+    'only <': fill('<'),
+    'unfinished tags': fill('<a '),
+    'unfinished comments': fill('<!--'),
+    'unfinished quotes': fill('<p a="'),
+    'script pairs': fill('<script></script>'),
+    'near-miss script end': '<script>' + fill('</scrip') + '</script>',
+    'many attributes': `<p ${fill('a ')}>`,
+    'many distinct attributes': `<p ${Array.from({ length: N / 8 }, (_, i) => `a${i}`).join(' ')}>`,
+    'ampersands': `<a title="${fill('&')}">`,
+    'digits in an entity': `<a title="&#${fill('9')};">`,
+    'spaces in a number': `<td colspan="${fill(' ')}x">`,
+    'spaces in a style': `<table style="width:1px${fill(' ')}x">`,
+    'spaces in rel': `<a rel="${fill(' ')}1">`,
+    'colwidth list': `<td colwidth="${fill('1,')}x">`,
+    'heading id': `<h2 id="${fill('a')}!">`,
+  };
+  for (const [name, html] of Object.entries(shapes)) {
+    it(`sanitizeHtml: ${name}`, () => { sanitizeHtml(html); }, 1000);
+  }
+  it('safeUrl: spaces inside a URL', () => { safeUrl(`a${fill(' ')}b`); }, 1000);
+  it('stripTags: only <', () => {
+    expect(stripTags(fill('<'))).toBe(fill('<'));
+    expect(stripTags('<p class="x">Hi <b>there</b></p>')).toBe('Hi there');
+  }, 1000);
+});
+
 describe('safeUrl / isHttpUrl', () => {
-  it('allows relative, http, https and mailto', () => {
-    for (const u of ['/a', 'a/b', '#x', '?q=1', '//cdn.example.org/x', 'http://a', 'HTTPS://a', 'mailto:a@b.c']) {
+  it('allows relative, http, https, mailto and tel', () => {
+    for (const u of ['tel:+12075550100', '/a', 'a/b', '#x', '?q=1', '//cdn.example.org/x', 'http://a', 'HTTPS://a', 'mailto:a@b.c']) {
       expect(safeUrl(u)).not.toBeNull();
     }
   });

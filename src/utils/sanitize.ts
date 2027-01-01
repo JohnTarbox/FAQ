@@ -14,10 +14,15 @@
  *     whose content is dropped too);
  *   - only allowlisted attributes are emitted, always double-quoted and
  *     re-escaped, so a value can never break out of its attribute;
- *   - URL attributes must be relative or use http, https or mailto;
+ *   - URL attributes must be relative or use http, https, mailto or tel;
+ *   - ids are kept on headings only, for in-page links, and not every name is
+ *     allowed (see safeId);
  *   - comments, doctypes and processing instructions are dropped;
  *   - stray `<` / `>` in text are escaped;
  *   - open elements are closed at the end so content can't leak into the page.
+ *
+ * Every scan moves forward only, so time grows linearly with the input: answers
+ * can be 50,000 characters and this runs on each public page view.
  *
  * Pure string code with no DOM, so it runs in a Cloudflare Worker and in the
  * admin app alike.
@@ -36,7 +41,7 @@ const GLOBAL_ATTRS = ['title', 'class', 'lang', 'dir'];
 /** Allowed elements and the attributes each may carry (in addition to GLOBAL_ATTRS). */
 const ALLOWED: Record<string, string[]> = {
   p: [], br: [], hr: [], div: [], span: [],
-  h1: [], h2: [], h3: [], h4: [], h5: [], h6: [],
+  h1: ['id'], h2: ['id'], h3: ['id'], h4: ['id'], h5: ['id'], h6: ['id'],
   strong: [], b: [], em: [], i: [], u: [], s: [], strike: [], del: [], ins: [],
   sub: [], sup: [], small: [], mark: [], abbr: [], cite: [],
   code: [], pre: [], kbd: [], samp: [],
@@ -50,19 +55,39 @@ const ALLOWED: Record<string, string[]> = {
   th: ['colspan', 'rowspan', 'colwidth', 'scope'],
   td: ['colspan', 'rowspan', 'colwidth'],
   figure: [], figcaption: [],
+  details: ['open'], summary: [],
 };
 
 const URL_ATTRS = new Set(['href', 'src', 'cite']);
-const NUMERIC_ATTRS = new Set(['colspan', 'rowspan', 'span', 'start', 'value', 'width', 'height']);
-const ALLOWED_SCHEMES = new Set(['http', 'https', 'mailto']);
+const NUMERIC_ATTRS = new Set(['colspan', 'rowspan', 'span', 'width', 'height']);
+/** List numbering may count from below zero. */
+const SIGNED_NUMERIC_ATTRS = new Set(['start', 'value']);
+const BOOLEAN_ATTRS = new Set(['reversed', 'open']);
+const ALLOWED_SCHEMES = new Set(['http', 'https', 'mailto', 'tel']);
 
-/** Named entities decoded inside attribute values. Anything else stays literal (and is re-escaped). */
+/**
+ * Named entities decoded inside attribute values: every one in the HTML standard
+ * that stands for ASCII text, so a URL's scheme is always checked in plain form.
+ * All others stand for non-ASCII text, which can't be part of a scheme; they are
+ * kept as written (see ENTITY_MARK).
+ */
 const NAMED_ENTITIES: Record<string, string> = {
-  amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ',
-  colon: ':', Tab: '\t', NewLine: '\n', sol: '/', lpar: '(', rpar: ')',
-  period: '.', comma: ',', excl: '!', num: '#', percnt: '%', quest: '?',
-  equals: '=', plus: '+', semi: ';', bsol: '\\', grave: '`', lowbar: '_',
+  amp: '&', AMP: '&', lt: '<', LT: '<', gt: '>', GT: '>', quot: '"', QUOT: '"', apos: "'",
+  Tab: '\t', NewLine: '\n', colon: ':', sol: '/', bsol: '\\', num: '#', quest: '?',
+  period: '.', comma: ',', semi: ';', excl: '!', percnt: '%', equals: '=', plus: '+',
+  ast: '*', midast: '*', commat: '@', dollar: '$', Hat: '^', lowbar: '_', UnderBar: '_',
+  grave: '`', DiacriticalGrave: '`', verbar: '|', vert: '|', VerticalLine: '|',
+  lpar: '(', rpar: ')', lsqb: '[', lbrack: '[', rsqb: ']', rbrack: ']',
+  lcub: '{', lbrace: '{', rcub: '}', rbrace: '}', fjlig: 'fj',
 };
+
+/**
+ * Stands for the "&" of a named entity that is kept as written, between decoding
+ * and escaping. Without it `caf&eacute;` would be escaped to `caf&amp;eacute;`.
+ * U+FFFF is never a real character; it is removed from the input first, and a
+ * numeric entity can't produce it, so content can't forge one.
+ */
+const ENTITY_MARK = '\uFFFF';
 
 const hasOwn = (obj: object, key: string) => Object.prototype.hasOwnProperty.call(obj, key);
 
@@ -71,25 +96,35 @@ function decodeAttrEntities(value: string): string {
     if (body[0] === '#') {
       const hex = body[1] === 'x' || body[1] === 'X';
       const code = hex ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
-      if (!Number.isFinite(code) || code <= 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return '�';
+      if (!Number.isFinite(code) || code <= 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff) || code === 0xffff) return '�';
       return String.fromCodePoint(code);
     }
     if (!match.endsWith(';')) return match;
-    return hasOwn(NAMED_ENTITIES, body) ? NAMED_ENTITIES[body] : match;
+    return hasOwn(NAMED_ENTITIES, body) ? NAMED_ENTITIES[body] : ENTITY_MARK + match.slice(1);
   });
 }
 
 function escapeAttr(value: string): string {
-  return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replaceAll(ENTITY_MARK, '&');
+}
+
+/** Trim C0 controls and spaces from both ends, as URL parsers do. */
+function trimUrl(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && value.charCodeAt(start) <= 0x20) start++;
+  while (end > start && value.charCodeAt(end - 1) <= 0x20) end--;
+  return value.slice(start, end);
 }
 
 /**
  * Return the URL (with tab/newline characters removed) if it is relative or
- * uses an allowed scheme (http, https, mailto); otherwise null.
+ * uses an allowed scheme (http, https, mailto, tel); otherwise null.
  */
 export function safeUrl(value: string): string | null {
   // Browsers strip ASCII tab/CR/LF anywhere in a URL and trim C0 controls/space at the ends.
-  const cleaned = value.replace(/[\t\n\r]/g, '').replace(/^[\u0000- ]+|[\u0000- ]+$/g, '');
+  const cleaned = trimUrl(value.replace(/[\t\n\r]/g, ''));
   if (/[\u0000-\u001f\u007f]/.test(cleaned)) return null;
   const scheme = /^([a-zA-Z][a-zA-Z0-9+.\-]*):/.exec(cleaned);
   if (scheme && !ALLOWED_SCHEMES.has(scheme[1].toLowerCase())) return null;
@@ -101,16 +136,50 @@ export function isHttpUrl(value: string | null | undefined): value is string {
   return typeof value === 'string' && /^https?:\/\//i.test(value);
 }
 
+/** Text of an HTML fragment for a description or preview. Not a sanitizer: escape the result. */
+export function stripTags(html: string): string {
+  return html.replace(/<[^<>]*>/g, '');
+}
+
+/** One-word names that `document` or a `<form>` already uses (Chromium 151, Firefox 153). */
+const DOM_NAMES = new Set((
+  'action after all anchors animate append applets attributes autocapitalize autocomplete autocorrect autofocus '
+  + 'before blur body charset children clear click close closest constructor contains cookie dataset dir doctype '
+  + 'domain draggable elements embeds encoding enctype evaluate focus fonts forms fullscreen head hidden id images '
+  + 'implementation inert lang length links location matches method name nonce normalize open part plugins popover '
+  + 'prefix prepend prerendering pseudo referrer rel remove reset role scripts scroll slot spellcheck style submit '
+  + 'target timeline title translate url when write writeln'
+).split(' '));
+
+/**
+ * A heading id that is safe to keep, or null. An element's id also becomes a
+ * property of `window` ("DOM clobbering"), so an id must not pass for something a
+ * script reads:
+ *  - a name with a hyphen (most slugs) can't be a script variable or a DOM property;
+ *  - otherwise camelCase names, event handler names and the one-word names
+ *    `document` and forms use are refused.
+ * Headings can't add properties to `document` or a form in any case; only
+ * elements such as img and input do, and those never keep an id.
+ */
+function safeId(value: string): string | null {
+  if (!/^[a-zA-Z][a-zA-Z0-9_-]{0,99}$/.test(value)) return null;
+  if (value.includes('-')) return value;
+  if (/^[a-z].*[A-Z]/.test(value) || /^on[a-z]{3,}$/i.test(value) || DOM_NAMES.has(value.toLowerCase())) return null;
+  return value;
+}
+
 function cleanAttr(tag: string, name: string, rawValue: string): string | null {
   const value = decodeAttrEntities(rawValue);
   if (URL_ATTRS.has(name)) return safeUrl(value);
   if (NUMERIC_ATTRS.has(name)) return /^\s*\d{1,6}\s*$/.test(value) ? value.trim() : null;
+  if (SIGNED_NUMERIC_ATTRS.has(name)) return /^\s*-?\d{1,6}\s*$/.test(value) ? value.trim() : null;
+  if (BOOLEAN_ATTRS.has(name)) return '';
   switch (name) {
+    case 'id': return safeId(value);
     case 'colwidth': return /^\d{1,5}(,\d{1,5})*$/.test(value) ? value : null;
     case 'target': return value === '_blank' ? value : null;
     case 'rel': return /^[a-zA-Z\s]*$/.test(value) ? value : null;
     case 'type': return /^[1aAiI]$/.test(value) ? value : null;
-    case 'reversed': return '';
     case 'scope': return /^(row|col|rowgroup|colgroup)$/i.test(value) ? value : null;
     case 'dir': return /^(ltr|rtl|auto)$/i.test(value) ? value : null;
     // Only the column widths TipTap's resizable tables write, e.g. "min-width: 75px" / "width: 120px;"
@@ -181,7 +250,7 @@ function renderStartTag(tag: string, attrs: Attr[]): string {
     if (clean === null) continue;
     if (name === 'rel') { rel = clean; continue; }
     if (name === 'target') blankTarget = true;
-    out += name === 'reversed' ? ' reversed' : ` ${name}="${escapeAttr(clean)}"`;
+    out += BOOLEAN_ATTRS.has(name) ? ` ${name}` : ` ${name}="${escapeAttr(clean)}"`;
   }
   if (tag === 'a') {
     const tokens = new Set(rel.toLowerCase().split(/\s+/).filter(Boolean));
@@ -192,9 +261,17 @@ function renderStartTag(tag: string, attrs: Attr[]): string {
 }
 
 export function sanitizeHtml(html: string): string {
-  const input = String(html ?? '').replace(/\u0000/g, '');
+  const input = String(html ?? '').replace(/[\u0000\uFFFF]/g, '');
   const n = input.length;
   const stack: string[] = [];
+  // How many of each tag are open, so a stray end tag doesn't search the stack.
+  const openCount = new Map<string, number>();
+  const closeLast = () => {
+    const tag = stack.pop()!;
+    openCount.set(tag, openCount.get(tag)! - 1);
+    out += `</${tag}>`;
+    return tag;
+  };
   let out = '';
   let i = 0;
 
@@ -236,9 +313,8 @@ export function sanitizeHtml(html: string): string {
     i = after;
 
     if (isEnd) {
-      const idx = stack.lastIndexOf(tag);
-      if (idx === -1) continue; // stray or disallowed end tag
-      while (stack.length > idx) out += `</${stack.pop()}>`;
+      if (!openCount.get(tag)) continue; // stray or disallowed end tag
+      while (closeLast() !== tag); // also closes anything left open inside it
       continue;
     }
 
@@ -253,9 +329,12 @@ export function sanitizeHtml(html: string): string {
 
     if (!hasOwn(ALLOWED, tag)) continue;
     out += renderStartTag(tag, attrs);
-    if (!VOID_TAGS.has(tag)) stack.push(tag);
+    if (!VOID_TAGS.has(tag)) {
+      stack.push(tag);
+      openCount.set(tag, (openCount.get(tag) ?? 0) + 1);
+    }
   }
 
-  while (stack.length > 0) out += `</${stack.pop()}>`;
+  while (stack.length > 0) closeLast();
   return out;
 }
