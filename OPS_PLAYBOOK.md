@@ -216,7 +216,7 @@ npx wrangler kv key delete --namespace-id=294f05e62ae84ef4a54b085ed0b6a2bb "KEY_
 | `faq-glossary:faq:list:{page}:{category}` | Paginated FAQ list cache |
 | `faq-glossary:faq:detail:{slug}` | Individual FAQ detail cache |
 | `faq-glossary:glossary:all` | Full glossary listing cache |
-| `faq-glossary:glossary:detail:{slug}` | Individual glossary term cache |
+| `faq-glossary:glossary:detail-v2:{slug}` | Individual glossary term cache |
 | `faq-glossary:glossary:terms-index` | Terms index for tooltip widget |
 | `session:{hash}` | Okta OIDC session (TTL'd) |
 

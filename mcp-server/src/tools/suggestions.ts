@@ -10,7 +10,7 @@ import { SuggestionService } from "../../../src/services/suggestion.service";
 import { CacheService } from "../../../src/services/cache.service";
 import { jsonContent } from "./common";
 import type { Env } from "../env";
-import type { Actor } from "../auth";
+import { actorHasRole, type Actor } from "../auth";
 
 export function registerSuggestionTools(server: McpServer, env: Env, actor: Actor): void {
   const svc = () => new SuggestionService(env.DB);
@@ -44,9 +44,8 @@ export function registerSuggestionTools(server: McpServer, env: Env, actor: Acto
     jsonContent(await svc().getStats())
   );
 
-  if (!actor.canWrite) return;
-
-  // ---- Writes ----
+  // ---- Writes: reviewer+ only, as on the REST API (OPE-2035) ----
+  if (!actorHasRole(actor, "reviewer")) return;
   server.tool(
     "suggestion_accept",
     "Accept an AI suggestion: creates a DRAFT FAQ from it (optionally overriding question/answer) and marks the suggestion accepted. The new FAQ still needs human approval to go live.",

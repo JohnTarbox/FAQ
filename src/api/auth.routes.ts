@@ -4,6 +4,13 @@ import { getAuthorizationUrl, handleCallback, getLogoutUrl, type OktaConfig } fr
 import { verifyIdToken } from '../services/jwks.service';
 import { createSession, getSession, deleteSession } from '../services/session.service';
 import { resolveRole } from '../middleware/auth';
+import { safeRedirectPath } from '../middleware/security';
+import {
+  readSessionId,
+  buildSessionCookie,
+  buildClearSessionCookie,
+  buildClearLegacyCookie,
+} from '../utils/session-cookie';
 
 export const authRoutes = new Hono<AppEnv>();
 
@@ -17,20 +24,12 @@ function getOktaConfig(env: { OKTA_DOMAIN: string; OKTA_CLIENT_ID: string; OKTA_
   };
 }
 
-function getSessionIdFromCookie(cookieHeader: string | undefined): string | null {
-  if (!cookieHeader) return null;
-  const match = cookieHeader.match(/(?:^|;\s*)session_id=([^;]+)/);
-  return match ? match[1] : null;
-}
-
-function sessionCookie(sessionId: string, env: string): string {
-  const secure = env !== 'development' ? '; Secure' : '';
-  return `session_id=${sessionId}; HttpOnly; SameSite=Lax; Path=/${secure}; Max-Age=86400`;
-}
-
-function clearSessionCookie(env: string): string {
-  const secure = env !== 'development' ? '; Secure' : '';
-  return `session_id=; HttpOnly; SameSite=Lax; Path=/${secure}; Max-Age=0`;
+/** Set-Cookie headers: the session cookie, plus expiring the pre-rename one in production. */
+function cookieHeaders(value: string, env: string): Headers {
+  const headers = new Headers();
+  headers.append('Set-Cookie', value);
+  if (env !== 'development') headers.append('Set-Cookie', buildClearLegacyCookie(env));
+  return headers;
 }
 
 async function fetchOktaGroups(domain: string, apiToken: string, userId: string): Promise<string[]> {
@@ -56,7 +55,8 @@ authRoutes.get('/login', async (c) => {
     return c.redirect('/admin/');
   }
 
-  const redirect = c.req.query('redirect');
+  // Only a same-site path may be stored as the post-sign-in destination.
+  const redirect = safeRedirectPath(c.req.query('redirect'));
   const config = getOktaConfig(c.env, c.req.url);
   const authUrl = await getAuthorizationUrl(c.env.CACHE, config, redirect);
   return c.redirect(authUrl);
@@ -69,8 +69,9 @@ authRoutes.get('/callback', async (c) => {
   const error = c.req.query('error');
 
   if (error) {
-    const desc = c.req.query('error_description') || error;
-    return c.text(`Authentication error: ${desc}`, 401);
+    // Don't echo Okta's (or an attacker's) text back; log it instead.
+    console.error('Okta returned an error:', error, c.req.query('error_description') || '');
+    return c.text('Sign-in was not completed. Please try again.', 401);
   }
 
   if (!code || !state) {
@@ -101,24 +102,21 @@ authRoutes.get('/callback', async (c) => {
       idToken: tokens.id_token,
     });
 
-    const destination = redirectAfterLogin || '/admin/';
-    return new Response(null, {
-      status: 302,
-      headers: {
-        Location: destination,
-        'Set-Cookie': sessionCookie(sessionId, c.env.ENVIRONMENT),
-      },
-    });
+    // Re-checked here too, in case a destination was stored before this check existed.
+    const destination = safeRedirectPath(redirectAfterLogin);
+    const headers = cookieHeaders(buildSessionCookie(sessionId, c.env.ENVIRONMENT), c.env.ENVIRONMENT);
+    headers.set('Location', destination);
+    return new Response(null, { status: 302, headers });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unknown error';
     console.error('Auth callback error:', message);
-    return c.text(`Authentication failed: ${message}`, 401);
+    return c.text('Sign-in failed. Please try again.', 401);
   }
 });
 
 // POST /auth/logout — destroy session, redirect to Okta logout
 authRoutes.post('/logout', async (c) => {
-  const sessionId = getSessionIdFromCookie(c.req.header('Cookie'));
+  const sessionId = readSessionId(c.req.header('Cookie'), c.env.ENVIRONMENT);
 
   let idToken: string | undefined;
   if (sessionId) {
@@ -129,26 +127,16 @@ authRoutes.post('/logout', async (c) => {
 
   const url = new URL(c.req.url);
 
+  const headers = cookieHeaders(buildClearSessionCookie(c.env.ENVIRONMENT), c.env.ENVIRONMENT);
+
   if (c.env.ENVIRONMENT === 'development') {
-    return new Response(null, {
-      status: 302,
-      headers: {
-        Location: '/',
-        'Set-Cookie': clearSessionCookie(c.env.ENVIRONMENT),
-      },
-    });
+    headers.set('Location', '/');
+    return new Response(null, { status: 302, headers });
   }
 
   const config = getOktaConfig(c.env, c.req.url);
-  const logoutUrl = getLogoutUrl(config, url.origin, idToken);
-
-  return new Response(null, {
-    status: 302,
-    headers: {
-      Location: logoutUrl,
-      'Set-Cookie': clearSessionCookie(c.env.ENVIRONMENT),
-    },
-  });
+  headers.set('Location', getLogoutUrl(config, url.origin, idToken));
+  return new Response(null, { status: 302, headers });
 });
 
 // GET /auth/me — return current user from session
@@ -161,7 +149,7 @@ authRoutes.get('/me', async (c) => {
     });
   }
 
-  const sessionId = getSessionIdFromCookie(c.req.header('Cookie'));
+  const sessionId = readSessionId(c.req.header('Cookie'), c.env.ENVIRONMENT);
   if (!sessionId) {
     return c.json({ error: 'Not authenticated' }, 401);
   }

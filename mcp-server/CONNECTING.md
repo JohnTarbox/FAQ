@@ -40,7 +40,8 @@ Best for using it from the web / another computer without copying secrets.
 
 Your writes are attributed to your real Okta email in the audit log. Your role
 (`admin`/`reviewer`/`author`) comes from your Okta `CMS-*` groups; any of them
-can create drafts.
+can create drafts. The connection lasts 30 days; after that Claude asks you to
+sign in again, which also picks up any change to your role.
 
 ---
 
@@ -92,7 +93,7 @@ start the Okta flow), so anonymous access needs the explicit `?anon=1`.
 
 **Public reads (everyone):** `faq_list`, `faq_get` (by slug), `faq_search`,
 `faq_categories_list`, `faq_tags_list`, `glossary_list`, `glossary_get` (by
-slug), `glossary_search`, `glossary_categories_list`, `images_list`, `whoami`.
+slug), `glossary_search`, `glossary_categories_list`, `whoami`.
 
 **Internal reads (authenticated):** `faq_versions`, `faq_audit_log`,
 `suggestions_list`, `suggestions_get`, `suggestions_stats`, plus id-based
@@ -105,7 +106,11 @@ slug), `glossary_search`, `glossary_categories_list`, `images_list`, `whoami`.
   `glossary_delete`, `glossary_category_create`
 - Suggestions: `suggestion_accept`, `suggestion_dismiss`,
   `suggestions_bulk_dismiss`
-- Images: `image_upload` (base64), `image_delete`
+- Images (reviewers and admins): `images_list`, `image_upload` (base64),
+  `image_delete`
+
+Authors can use the draft tools only. Changing the metadata or tags of a live FAQ
+needs a reviewer.
 
 `glossary_update` has no `status` field and there are no approve/publish tools —
 by design, Claude can only produce drafts.
@@ -128,5 +133,5 @@ by design, Claude can only produce drafts.
   Don't commit it. To rotate it:
   `openssl rand -base64 32 | wrangler secret put MCP_WRITE_TOKEN` (run from
   `mcp-server/` on the APRS Foundation account), then update your clients.
-- Custom domain: `mcp.faq.aprs.works`. The `*.workers.dev` URL also works if
-  the custom domain ever has issues.
+- Custom domain: `mcp.faq.aprs.works`. The `*.workers.dev` URL is turned off
+  (`workers_dev = false`), so the custom domain is the only address.

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue';
 import { useSuggestions } from '../composables/useSuggestions';
+import { isHttpUrl } from '../../../src/utils/sanitize';
 
 const {
   knownSites, loading, error,
@@ -70,7 +71,8 @@ async function handleDelete(id: number) {
         <tbody>
           <tr v-for="site in knownSites" :key="site.id">
             <td class="url-cell">
-              <a :href="site.url" target="_blank" rel="noopener">{{ site.url }}</a>
+              <a v-if="isHttpUrl(site.url)" :href="site.url" target="_blank" rel="noopener">{{ site.url }}</a>
+              <span v-else>{{ site.url }}</span>
             </td>
             <td class="title-cell">{{ site.title || '—' }}</td>
             <td>

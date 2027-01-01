@@ -5,7 +5,8 @@ main = "src/index.ts"
 # remote MCP connector. nodejs_compat is required by the agents SDK.
 compatibility_date = "2026-04-21"
 compatibility_flags = ["nodejs_compat"]
-workers_dev = true
+# Only the custom domain serves this Worker; the *.workers.dev address is off (OPE-2037).
+workers_dev = false
 
 # Custom domain for the claude.ai connector. Requires the aprs.works zone to be
 # on this Cloudflare account (it is — the main app serves faq.aprs.works).
@@ -57,6 +58,15 @@ name = "READ_RATE_LIMITER"
 type = "ratelimit"
 namespace_id = "1001"
 simple = { limit = 100, period = 60 }
+
+# Per-IP rate limiter for the open OAuth entry points /register and /authorize
+# (OPE-2036). A real sign-in makes a handful of these calls, so 20 per 60s per
+# client IP leaves headroom while slowing registration spam.
+[[unsafe.bindings]]
+name = "OAUTH_RATE_LIMITER"
+type = "ratelimit"
+namespace_id = "1004"
+simple = { limit = 20, period = 60 }
 
 [vars]
 ENVIRONMENT = "production"

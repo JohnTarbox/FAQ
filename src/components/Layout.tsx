@@ -1,6 +1,20 @@
 import type { FC, PropsWithChildren } from 'hono/jsx';
 import { raw } from 'hono/html';
 
+/**
+ * Serialize JSON-LD for an inline <script>. JSON.stringify leaves `<` alone, so
+ * a title like `x</script><script>…` would close the tag (OPE-2034). Escaping
+ * `<`, `>` and `&` as \u escapes keeps the JSON identical once parsed.
+ */
+export function jsonLdString(data: object): string {
+  return JSON.stringify(data)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}
+
 export const Layout: FC<PropsWithChildren<{ title: string; description?: string; jsonLd?: object; currentPath?: string }>> = ({ title, description, jsonLd, currentPath, children }) => (
   <html lang="en">
     <head>
@@ -12,7 +26,7 @@ export const Layout: FC<PropsWithChildren<{ title: string; description?: string;
       <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
       <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400..700&family=Source+Serif+4:opsz,wght@8..60,400..700&family=DM+Sans:wght@300..700&display=swap" rel="stylesheet" />
       {raw(`<style>${publicCSS}</style>`)}
-      {jsonLd && raw(`<script type="application/ld+json">${JSON.stringify(jsonLd)}</script>`)}
+      {jsonLd && raw(`<script type="application/ld+json">${jsonLdString(jsonLd)}</script>`)}
     </head>
     <body>
       <header class="site-header">

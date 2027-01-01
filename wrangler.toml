@@ -10,6 +10,10 @@ routes = [
 [assets]
 directory = "./dist"
 binding = "ASSETS"
+# Send the admin SPA's HTML routes through the Worker so they get the security
+# headers (CSP, frame-ancestors, nosniff...). Hashed JS/CSS under
+# /admin/assets/ still go straight to Workers Assets.
+run_worker_first = ["/admin", "/admin/*", "!/admin/assets/*"]
 
 # D1 Database
 [[d1_databases]]
@@ -35,10 +39,31 @@ binding = "AI"
 [triggers]
 crons = ["0 3 * * SUN"]
 
+# Per-IP rate limiters (Workers Rate Limiting). namespace_id is an account-wide
+# number: 1001 is the MCP Worker's READ_RATE_LIMITER, so these use 1002/1003.
+# /auth/* (sign-in writes a KV entry per request): 30 requests/60s per IP.
+[[unsafe.bindings]]
+name = "AUTH_RATE_LIMITER"
+type = "ratelimit"
+namespace_id = "1002"
+simple = { limit = 30, period = 60 }
+
+# /api/faq/search and /api/glossary/search (D1 full-text search): 60/60s per IP.
+[[unsafe.bindings]]
+name = "SEARCH_RATE_LIMITER"
+type = "ratelimit"
+namespace_id = "1003"
+simple = { limit = 60, period = 60 }
+
 # Environment variables
 [vars]
 ENVIRONMENT = "production"
 OKTA_DOMAIN = "aprsfoundation.okta.com"
+# "report-only": the page Content-Security-Policy is sent as
+# Content-Security-Policy-Report-Only (violations appear in the browser console,
+# nothing is blocked). Change to "enforce" once a week of use shows no problems.
+# frame-ancestors/base-uri/object-src are enforced in both modes.
+CSP_MODE = "report-only"
 
 # Dev settings
 [dev]

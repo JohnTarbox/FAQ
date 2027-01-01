@@ -3,6 +3,9 @@ import { ref, onMounted, onUnmounted, computed, nextTick } from 'vue';
 import { RouterLink } from 'vue-router';
 import { useSuggestions } from '../composables/useSuggestions';
 import { useAuth } from '../composables/useAuth';
+// Same allowlist sanitizer the public pages use (OPE-2034): suggestion answers are
+// AI output built from third-party web text, so they must not render as raw HTML.
+import { sanitizeHtml, isHttpUrl } from '../../../src/utils/sanitize';
 
 const { user } = useAuth();
 const {
@@ -310,7 +313,8 @@ function sourceIcon(type: string) {
         </div>
         <div class="card-question">{{ s.question }}</div>
         <div class="card-source" v-if="s.sourceTitle">
-          <a :href="s.sourceUrl" target="_blank" rel="noopener">{{ s.sourceTitle }}</a>
+          <a v-if="isHttpUrl(s.sourceUrl)" :href="s.sourceUrl" target="_blank" rel="noopener">{{ s.sourceTitle }}</a>
+          <span v-else>{{ s.sourceTitle }}</span>
         </div>
         <div class="card-meta" v-if="s.suggestedCategory">
           Category: {{ s.suggestedCategory }}
@@ -352,11 +356,12 @@ function sourceIcon(type: string) {
         </div>
         <div class="modal-body">
           <h3>{{ previewSuggestion.question }}</h3>
-          <div class="preview-answer" v-html="previewSuggestion.answer"></div>
+          <div class="preview-answer" v-html="sanitizeHtml(previewSuggestion.answer || '')"></div>
           <div class="preview-meta">
             <div v-if="previewSuggestion.sourceUrl">
               <strong>Source:</strong>
-              <a :href="previewSuggestion.sourceUrl" target="_blank" rel="noopener">{{ previewSuggestion.sourceTitle || previewSuggestion.sourceUrl }}</a>
+              <a v-if="isHttpUrl(previewSuggestion.sourceUrl)" :href="previewSuggestion.sourceUrl" target="_blank" rel="noopener">{{ previewSuggestion.sourceTitle || previewSuggestion.sourceUrl }}</a>
+              <span v-else>{{ previewSuggestion.sourceTitle || previewSuggestion.sourceUrl }}</span>
             </div>
             <div><strong>Confidence:</strong> {{ previewSuggestion.confidenceScore }}%</div>
             <div v-if="previewSuggestion.suggestedCategory"><strong>Category:</strong> {{ previewSuggestion.suggestedCategory }}</div>

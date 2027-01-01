@@ -19,6 +19,8 @@
  * read access is reachable explicitly via `?anon=1`.
  */
 
+import { timingSafeEqualStr } from "./timing-safe";
+
 // Mirrors src/middleware/auth.ts in the main app. Re-implemented here (rather
 // than imported) to keep the MCP Worker bundle free of the main app's request
 // context + session.service. Keep in sync if the role model changes.
@@ -59,11 +61,25 @@ export function actorFromProps(props: { email: string; role: UserRole }): Actor 
     email: props.email,
     role: props.role,
     isAuthenticated: true,
-    // Any authenticated Okta user may create drafts — drafts require human
-    // approval in the admin UI before publishing. Tighten to
-    // hasMinRole(props.role, "reviewer") to restrict to CMS staff.
+    // Any authenticated Okta user may create and edit drafts — drafts require
+    // human approval in the admin UI before publishing. Tools that the REST API
+    // reserves for reviewers/admins additionally check actorHasRole().
     canWrite: hasMinRole(props.role, "author"),
   };
+}
+
+/**
+ * Per-tool role check, mirroring `requireRole` on the main app's REST routes
+ * (OPE-2035). `canWrite` only says the caller may create/edit drafts; anything
+ * the REST API reserves for reviewers or admins must also pass this.
+ *   - Okta users: their CMS role, same hierarchy as the REST API.
+ *   - Static-token bot: passes (the write token is the gate, as before).
+ *   - Anonymous: never passes.
+ */
+export function actorHasRole(actor: Actor, minRole: UserRole): boolean {
+  if (!actor.isAuthenticated || !actor.canWrite) return false;
+  if (actor.role === "bot") return true;
+  return hasMinRole(actor.role, minRole);
 }
 
 /** Actor for a static-token write (Claude Code). The secret is the gate. */
@@ -101,7 +117,10 @@ export function classifyRequest(
 
   const isMcpPath = pathname === "/mcp" || pathname === "/sse";
   if (isMcpPath) {
-    if (writeToken && authHeader === `Bearer ${writeToken}`) return "static-write";
+    // Constant-time: `===` would leak how much of a guessed token matches.
+    if (writeToken && authHeader !== null && timingSafeEqualStr(authHeader, `Bearer ${writeToken}`)) {
+      return "static-write";
+    }
     if (!authHeader && allowAnon) return "open-read";
   }
   return "oauth";
