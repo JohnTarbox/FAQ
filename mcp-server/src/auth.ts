@@ -19,6 +19,8 @@
  * read access is reachable explicitly via `?anon=1`.
  */
 
+import { timingSafeEqualStr } from "./timing-safe";
+
 // Mirrors src/middleware/auth.ts in the main app. Re-implemented here (rather
 // than imported) to keep the MCP Worker bundle free of the main app's request
 // context + session.service. Keep in sync if the role model changes.
@@ -101,7 +103,10 @@ export function classifyRequest(
 
   const isMcpPath = pathname === "/mcp" || pathname === "/sse";
   if (isMcpPath) {
-    if (writeToken && authHeader === `Bearer ${writeToken}`) return "static-write";
+    // Constant-time: `===` would leak how much of a guessed token matches.
+    if (writeToken && authHeader !== null && timingSafeEqualStr(authHeader, `Bearer ${writeToken}`)) {
+      return "static-write";
+    }
     if (!authHeader && allowAnon) return "open-read";
   }
   return "oauth";

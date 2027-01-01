@@ -128,5 +128,5 @@ by design, Claude can only produce drafts.
   Don't commit it. To rotate it:
   `openssl rand -base64 32 | wrangler secret put MCP_WRITE_TOKEN` (run from
   `mcp-server/` on the APRS Foundation account), then update your clients.
-- Custom domain: `mcp.faq.aprs.works`. The `*.workers.dev` URL also works if
-  the custom domain ever has issues.
+- Custom domain: `mcp.faq.aprs.works`. The `*.workers.dev` URL is turned off
+  (`workers_dev = false`), so the custom domain is the only address.
